@@ -25,6 +25,25 @@
     <link rel="stylesheet" href="{% static 'css/estilo.css' %}">
     <link rel="stylesheet" href="{% static 'css/vertyx.css' %}?v=20261127_mobile1">
 <meta name="theme-color" content="#0b111d"><link rel="manifest" href="{% if pdv_experience %}{% url 'operacao:pdv_manifest_scoped' %}{% elif seller_experience %}{% url 'operacao:seller_manifest' %}{% elif technician_experience %}{% url 'operacao:technician_manifest' %}{% else %}{% url 'operacao:admin_manifest' %}{% endif %}">
+    <script>
+      window.vertyxInstallPrompt = null;
+      window.addEventListener('beforeinstallprompt', function(e) {
+        e.preventDefault();
+        window.vertyxInstallPrompt = e;
+        document.querySelectorAll('[data-install]').forEach(function(btn) {
+          btn.hidden = false;
+          if (btn.classList.contains('vx-install-btn')) {
+            btn.classList.remove('d-none');
+            btn.classList.add('d-flex');
+          }
+        });
+        window.dispatchEvent(new CustomEvent('vertyx:installpromptready'));
+      });
+      window.addEventListener('appinstalled', function() {
+        window.vertyxInstallPrompt = null;
+        console.log('[VERTYX PWA] Aplicativo instalado com sucesso no sistema.');
+      });
+    </script>
 {% if technician_experience %}<link rel="stylesheet" href="{% static 'css/technician.css' %}">{% endif %}
 {% if pdv_experience or seller_experience or request.resolver_match.url_name == 'seller_management' %}<link rel="stylesheet" href="{% static 'css/seller.css' %}?v=seller-console-9">{% endif %}
 </head>
@@ -52,7 +71,7 @@
 
       <!-- Mobile Toggles -->
       <div class="d-flex align-items-center gap-2 d-lg-none">
-        <button type="button" class="btn btn-outline-info btn-sm px-2 py-1" data-install hidden title="Instalar aplicativo VERTYX Admin">
+        <button type="button" class="btn btn-outline-info btn-sm px-2 py-1" data-install title="Instalar aplicativo VERTYX Admin">
           <i class="bi bi-download"></i>
         </button>
         <button type="button" class="btn btn-outline-secondary btn-sm vx-theme-toggle-btn px-2 py-1" onclick="window.toggleVertyxTheme()" aria-label="Alternar tema">
@@ -217,7 +236,7 @@
       <div class="mt-auto pt-3 border-top border-secondary border-opacity-10 w-100 vx-sidebar-footer">
         
         <!-- PWA Install Button (Desktop) -->
-        <button type="button" class="btn btn-sm w-100 mb-2 vx-install-btn d-none align-items-center justify-content-between px-3 py-2" data-install hidden title="Instalar VERTYX Admin no Computador">
+        <button type="button" class="btn btn-sm w-100 mb-2 vx-install-btn d-flex align-items-center justify-content-between px-3 py-2" data-install title="Instalar VERTYX Admin no Computador">
           <div class="d-flex align-items-center gap-2">
             <i class="bi bi-download text-info"></i>
             <span class="small fw-semibold vx-install-text">Instalar App Admin</span>
@@ -311,10 +330,108 @@
 </div>
 
 {% if request.membership and request.membership.role == 'TECNICO' %}<nav class="vx-bottom" aria-label="Atalhos do técnico">{% for link in technician_navigation %}{% if link.url == '/tecnico/' %}<a href="{{ link.url }}">Atender</a>{% elif link.url == '/planejamento/' %}<a href="{{ link.url }}">Agenda</a>{% elif link.url == '/ordens/' %}<a href="{{ link.url }}">OS</a>{% elif link.url == '/notificacoes/' %}<a href="{{ link.url }}">Alertas</a>{% endif %}{% endfor %}</nav>{% endif %}
+<!-- Modal de Instalação e Download do VERTYX PWA -->
+<div class="modal fade" id="modalInstalarPwa" tabindex="-1" aria-labelledby="modalInstalarPwaLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal-content" style="background: var(--vx-surface, #111a2e); color: var(--vx-ink, #f1f5f9); border: 1px solid var(--vx-card-border, rgba(255,255,255,0.12)); border-radius: 14px; box-shadow: 0 20px 40px rgba(0,0,0,0.5);">
+      <div class="modal-header border-secondary border-opacity-25 pb-3">
+        <div class="d-flex align-items-center gap-2">
+          <div class="rounded-circle p-2 d-flex align-items-center justify-content-center" style="background: rgba(14, 165, 233, 0.15); width: 40px; height: 40px;">
+            <i class="bi bi-cloud-arrow-down-fill text-info fs-5"></i>
+          </div>
+          <div>
+            <h5 class="modal-title fw-bold m-0" id="modalInstalarPwaLabel">Instalar Aplicativo VERTYX</h5>
+            <span class="small text-muted">Acesso rápido, modo tela cheia e alta performance</span>
+          </div>
+        </div>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Fechar"></button>
+      </div>
+      <div class="modal-body p-4">
+        
+        <div class="alert alert-info bg-info bg-opacity-10 border-info border-opacity-25 text-light d-flex align-items-start gap-3 mb-4 rounded-3 p-3">
+          <i class="bi bi-info-circle-fill text-info fs-4 flex-shrink-0 mt-1"></i>
+          <div class="small">
+            <strong>O VERTYX é um Aplicativo Web Progressivo (PWA):</strong> Ele não precisa de arquivos executáveis (.exe) pesados nem processos lentos de instalação. Você pode instalá-lo diretamente pelo navegador com 1 clique ou baixar o atalho oficial para a sua Área de Trabalho.
+          </div>
+        </div>
+
+        <div class="row g-3">
+          <!-- Opção 1: Instalação Nativa no Navegador -->
+          <div class="col-md-6">
+            <div class="p-3 h-100 rounded-3 border border-secondary border-opacity-25 d-flex flex-column justify-content-between" style="background: rgba(255,255,255,0.03);">
+              <div>
+                <div class="d-flex align-items-center gap-2 mb-2">
+                  <span class="badge bg-primary px-2 py-1">Opção 1 (Recomendada)</span>
+                  <span class="fw-bold">Instalar como App Nativo</span>
+                </div>
+                <p class="small text-muted mb-3">Instala o VERTYX com ícone próprio na barra de tarefas, menu iniciar e janela independente sem barras de navegador.</p>
+                
+                <div class="p-2 mb-3 rounded bg-dark border border-secondary border-opacity-25 small">
+                  <div class="fw-semibold text-info mb-1"><i class="bi bi-browser-chrome me-1"></i> No Chrome ou Edge:</div>
+                  <ol class="ps-3 mb-0 text-muted" style="font-size: 0.85rem;">
+                    <li>Olhe na <strong>barra de endereços</strong> do navegador (no topo).</li>
+                    <li>Clique no ícone de instalar <i class="bi bi-laptop text-info"></i> ou <i class="bi bi-box-arrow-in-down text-info"></i>.</li>
+                    <li>Ou clique nos <strong>3 pontinhos (...)</strong> > <strong>Aplicativos</strong> > <strong>Instalar VERTYX</strong>.</li>
+                  </ol>
+                </div>
+              </div>
+              <button type="button" class="btn btn-primary w-100 fw-semibold d-flex align-items-center justify-content-center gap-2 py-2" onclick="window.tentarPromptNativoPwa()">
+                <i class="bi bi-box-arrow-in-down"></i> Acionar Instalação no Navegador
+              </button>
+            </div>
+          </div>
+
+          <!-- Opção 2: Download do Atalho de Desktop -->
+          <div class="col-md-6">
+            <div class="p-3 h-100 rounded-3 border border-secondary border-opacity-25 d-flex flex-column justify-content-between" style="background: rgba(255,255,255,0.03);">
+              <div>
+                <div class="d-flex align-items-center gap-2 mb-2">
+                  <span class="badge bg-success px-2 py-1">Opção 2 (Direta)</span>
+                  <span class="fw-bold">Baixar Atalho para Área de Trabalho</span>
+                </div>
+                <p class="small text-muted mb-3">Faz o download imediato de um atalho oficial do Windows (.url). Basta salvar e clicar duas vezes para abrir o ERP instantaneamente.</p>
+                
+                <div class="p-2 mb-3 rounded bg-dark border border-secondary border-opacity-25 small">
+                  <div class="fw-semibold text-success mb-1"><i class="bi bi-windows me-1"></i> Para Windows (PC / Notebook):</div>
+                  <ul class="ps-3 mb-0 text-muted" style="font-size: 0.85rem;">
+                    <li>Clique no botão abaixo para baixar o arquivo.</li>
+                    <li>Mova o arquivo baixado para a sua <strong>Área de Trabalho</strong>.</li>
+                    <li>Pronto! Ele abre o VERTYX com 1 clique direto.</li>
+                  </ul>
+                </div>
+              </div>
+              <button type="button" class="btn btn-outline-success w-100 fw-semibold d-flex align-items-center justify-content-center gap-2 py-2" onclick="window.baixarAtalhoWindows()">
+                <i class="bi bi-download"></i> 📥 Baixar Atalho para a Área de Trabalho (.url)
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Instruções Celular / Tablet -->
+        <div class="mt-4 pt-3 border-top border-secondary border-opacity-25">
+          <h6 class="fw-semibold small text-uppercase text-muted mb-2"><i class="bi bi-phone me-1"></i> Está no Smartphone ou Tablet?</h6>
+          <div class="row g-2 small text-muted">
+            <div class="col-sm-6">
+              <strong>Android (Chrome):</strong> Toque no menu <strong>⋮</strong> no topo direito e selecione <strong>"Instalar aplicativo"</strong> ou <strong>"Adicionar à tela inicial"</strong>.
+            </div>
+            <div class="col-sm-6">
+              <strong>iPhone / iPad (Safari):</strong> Toque no botão de <strong>Compartilhar <i class="bi bi-box-arrow-up"></i></strong> e escolha <strong>"Adicionar à Tela de Início"</strong>.
+            </div>
+          </div>
+        </div>
+
+      </div>
+      <div class="modal-footer border-secondary border-opacity-25">
+        <button type="button" class="btn btn-secondary btn-sm px-4" data-bs-dismiss="modal">Entendi / Fechar</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script src="{% static 'vendor/bootstrap.bundle.min.js' %}"></script>
 {% if seller_experience %}<nav class="sv-bottom" aria-label="Atalhos do vendedor">{% for link in seller_navigation %}{% if link.url == '/vendedor/' %}<a href="{{ link.url }}">Rotina</a>{% elif link.url == '/vendedor/vendas/' %}<a href="{{ link.url }}">Vendas</a>{% elif link.url == '/vendedor/meta/' %}<a href="{{ link.url }}">Meta</a>{% elif link.url == '/vendedor/ponto/' %}<a href="{{ link.url }}">Ponto</a>{% elif link.url == '/vendedor/alertas/' %}<a href="{{ link.url }}">Alertas</a>{% endif %}{% endfor %}</nav>{% endif %}
 <script src="{% static 'js/pdv-outbox.js' %}" defer></script>
-<script src="{% static 'js/vertyx.js' %}?v=pdv-admin-7" defer></script>
+<script src="{% static 'js/vertyx.js' %}?v=pwa-fix-20261128" defer></script>
 <script src="{% static 'js/checklist-builder.js' %}" defer></script>
 </body>
 </html>

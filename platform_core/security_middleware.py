@@ -61,11 +61,13 @@ class SecurityHeadersMiddleware(MiddlewareMixin):
 
     CSP_POLICY = (
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+        "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com; "
         "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
         "img-src 'self' data: https: blob:; "
         "font-src 'self' data: https://cdn.jsdelivr.net; "
         "connect-src 'self' https:; "
+        "manifest-src 'self'; "
+        "worker-src 'self'; "
         "frame-ancestors 'none'; "
         "base-uri 'self'; "
         "form-action 'self';"

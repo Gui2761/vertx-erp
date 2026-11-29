@@ -1,8 +1,8 @@
 'use strict';
 importScripts('/static/js/pdv-outbox.js');
 
-const CACHE_STATIC = 'vertyx-pdv-shell-v8';
-const CACHE_DYNAMIC = 'vertyx-pdv-dynamic-v8';
+const CACHE_STATIC = 'vertyx-pdv-shell-v9';
+const CACHE_DYNAMIC = 'vertyx-pdv-dynamic-v9';
 
 const STATIC_ASSETS = [
   '/pdv/',

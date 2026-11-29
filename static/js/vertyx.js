@@ -44,17 +44,23 @@ if ('serviceWorker' in navigator && window.isSecureContext) {
   });
 }
 // Capture the install event before DOMContentLoaded; some browsers emit it early.
-let vertyxInstallPrompt;
-addEventListener('beforeinstallprompt',event=>{
+let vertyxInstallPrompt = window.vertyxInstallPrompt || null;
+addEventListener('beforeinstallprompt', event => {
   event.preventDefault();
-  vertyxInstallPrompt=event;
-  document.querySelectorAll('[data-install]').forEach(button=>{
-    button.hidden=false;
-    if(button.classList.contains('vx-install-btn')){
+  vertyxInstallPrompt = event;
+  window.vertyxInstallPrompt = event;
+  document.querySelectorAll('[data-install]').forEach(button => {
+    button.hidden = false;
+    if (button.classList.contains('vx-install-btn')) {
       button.classList.remove('d-none');
       button.classList.add('d-flex');
     }
   });
+});
+window.addEventListener('vertyx:installpromptready', () => {
+  if (window.vertyxInstallPrompt) {
+    vertyxInstallPrompt = window.vertyxInstallPrompt;
+  }
 });
 /* Comportamentos compartilhados; nenhum dado empresarial é guardado em cache. */
 document.addEventListener('DOMContentLoaded',()=>{
@@ -227,25 +233,93 @@ document.addEventListener('DOMContentLoaded',()=>{
     if(button&&!form.classList.contains('os-geo-form')){button.classList.add('vx-loading');button.setAttribute('aria-busy','true');}
   }));
   document.querySelectorAll('[data-confirm]').forEach(button=>button.addEventListener('click',event=>{if(!confirm(button.dataset.confirm))event.preventDefault();}));
+  // Funções Globais de Instalação PWA e Download de Atalho Windows (.url)
+  window.abrirModalInstalacaoPwa = function() {
+    const modalEl = document.getElementById('modalInstalarPwa');
+    if (modalEl && typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+      const modal = bootstrap.Modal.getInstance(modalEl) || new bootstrap.Modal(modalEl);
+      modal.show();
+    } else if (modalEl) {
+      modalEl.classList.add('show');
+      modalEl.style.display = 'block';
+    } else {
+      alert('Para instalar o VERTYX no seu computador, clique no ícone de instalação na barra de endereços do navegador (ao lado da estrela de favoritos) ou acesse o menu ... > Aplicativos > Instalar VERTYX.');
+    }
+  };
+
+  window.tentarPromptNativoPwa = async function() {
+    const promptEvent = window.vertyxInstallPrompt || vertyxInstallPrompt;
+    if (promptEvent) {
+      try {
+        await promptEvent.prompt();
+        const choice = await promptEvent.userChoice;
+        if (choice && choice.outcome === 'accepted') {
+          window.vertyxInstallPrompt = null;
+          vertyxInstallPrompt = null;
+          const modalEl = document.getElementById('modalInstalarPwa');
+          if (modalEl && typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+            const inst = bootstrap.Modal.getInstance(modalEl);
+            if (inst) inst.hide();
+          }
+          alert('✅ Aplicativo VERTYX instalado com sucesso! O ícone já está disponível na sua Área de Trabalho e Menu Iniciar.');
+          return;
+        }
+      } catch (e) {
+        console.warn('[VERTYX] Erro ao invocar prompt nativo:', e);
+      }
+    }
+    alert('Dica: O diálogo automático do navegador não pôde ser aberto (o app já pode estar instalado ou seu navegador não liberou o popover). Você pode utilizar a Opção 2 para baixar o Atalho para a Área de Trabalho (.url) ou instalar diretamente pelo menu do navegador!');
+  };
+
+  window.baixarAtalhoWindows = function() {
+    try {
+      const targetUrl = window.location.origin + '/vertyx/';
+      const iconUrl = window.location.origin + '/static/pwa/icon-192.png';
+      const fileContent = `[InternetShortcut]\r\nURL=${targetUrl}\r\nIconIndex=0\r\nIconFile=${iconUrl}\r\n`;
+      const blob = new Blob([fileContent], { type: 'application/octet-stream' });
+      const dlLink = document.createElement('a');
+      dlLink.href = URL.createObjectURL(blob);
+      dlLink.download = 'VERTYX ERP.url';
+      document.body.appendChild(dlLink);
+      dlLink.click();
+      document.body.removeChild(dlLink);
+      setTimeout(() => URL.revokeObjectURL(dlLink.href), 1000);
+    } catch (e) {
+      console.error('[VERTYX] Falha ao baixar atalho:', e);
+      alert('Não foi possível gerar o arquivo automaticamente. Adicione aos favoritos do seu navegador.');
+    }
+  };
+
+  window.acionarInstalacaoPwa = async function() {
+    const promptEvent = window.vertyxInstallPrompt || vertyxInstallPrompt;
+    if (promptEvent) {
+      try {
+        await promptEvent.prompt();
+        const choice = await promptEvent.userChoice;
+        if (choice && choice.outcome === 'accepted') {
+          window.vertyxInstallPrompt = null;
+          vertyxInstallPrompt = null;
+          alert('✅ Aplicativo VERTYX instalado com sucesso! O ícone já está disponível na sua Área de Trabalho e Menu Iniciar.');
+          return;
+        }
+      } catch (e) {
+        console.warn('[VERTYX] Erro no acionamento do prompt PWA:', e);
+      }
+    }
+    // Se o prompt nativo não estiver disponível ou for dispensado, abre imediatamente o modal com as instruções e o download direto do atalho
+    window.abrirModalInstalacaoPwa();
+  };
+
   const installButtons = document.querySelectorAll('[data-install]');
   installButtons.forEach(btn => {
-    btn.hidden = !vertyxInstallPrompt;
-    if (vertyxInstallPrompt && btn.classList.contains('vx-install-btn')) {
+    btn.hidden = false;
+    if (btn.classList.contains('vx-install-btn')) {
       btn.classList.remove('d-none');
       btn.classList.add('d-flex');
     }
-    btn.addEventListener('click', async () => {
-      if (vertyxInstallPrompt) {
-        await vertyxInstallPrompt.prompt();
-        vertyxInstallPrompt = null;
-        installButtons.forEach(b => {
-          b.hidden = true;
-          if (b.classList.contains('vx-install-btn')) {
-            b.classList.add('d-none');
-            b.classList.remove('d-flex');
-          }
-        });
-      }
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      window.acionarInstalacaoPwa();
     });
   });
   const installStatus=document.querySelector('[data-install-status]');

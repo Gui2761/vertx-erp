@@ -1,7 +1,7 @@
 'use strict';
 
-const CACHE_STATIC = 'vertyx-static-v8';
-const CACHE_DYNAMIC = 'vertyx-dynamic-v8';
+const CACHE_STATIC = 'vertyx-static-v9';
+const CACHE_DYNAMIC = 'vertyx-dynamic-v9';
 
 const STATIC_ASSETS = [
   '/',
