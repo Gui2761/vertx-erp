@@ -171,8 +171,11 @@ def clear_govbr_session(org, request):
         try:
             uid = uuid.UUID(str(pub_id))
             with tenant_context(org):
-                pe.SessaoCidadaoGovBr.objects.filter(organization=org, public_id=uid).update(ativo=False)
-        except (ValueError, TypeError):
+                sessao = pe.SessaoCidadaoGovBr.objects.filter(organization=org, public_id=uid).first()
+                if sessao:
+                    sessao.ativo = False
+                    sessao.save(update_fields=['ativo'])
+        except (ValueError, TypeError, ValidationError, Exception):
             pass
 
 

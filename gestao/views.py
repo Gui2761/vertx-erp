@@ -212,7 +212,7 @@ def detalhe(request, resource, pk):
 @perfis_requeridos(*ROLES['estoque'])
 @require_http_methods(['GET', 'POST'])
 def movimentar(request):
-    technical = request.membership.role == 'TECNICO'
+    technical = getattr(getattr(request, 'membership', None), 'role', '') == 'TECNICO'
     order = None
     if technical:
         from ordens.views import ordem_permitida

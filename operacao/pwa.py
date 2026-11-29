@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 from django.conf import settings
-from django.http import HttpResponse, JsonResponse
+from django.http import HttpResponse, JsonResponse, Http404
 from django.urls import reverse
 
 def _get_org_name(request):
@@ -105,15 +105,26 @@ def admin_manifest(request):
     return response
 
 
-def scoped_worker(request,app):
-    assert app in {'pdv','vendedor','tecnico'}
-    response=HttpResponse((Path(settings.BASE_DIR)/f'static/pwa/{app}-sw.js').read_text(encoding='utf-8'),content_type='application/javascript')
-    response['Service-Worker-Allowed']=f'/{app}/'
-    response['Cache-Control']='no-cache, no-store, must-revalidate'
+def scoped_worker(request, app):
+    if app not in {'pdv', 'vendedor', 'tecnico'}:
+        raise Http404('Service worker inválido.')
+    sw_path = Path(settings.BASE_DIR) / f'static/pwa/{app}-sw.js'
+    try:
+        content = sw_path.read_text(encoding='utf-8')
+    except OSError:
+        raise Http404('Service worker não encontrado.')
+    response = HttpResponse(content, content_type='application/javascript')
+    response['Service-Worker-Allowed'] = f'/{app}/'
+    response['Cache-Control'] = 'no-cache, no-store, must-revalidate'
     return response
 
 def worker(request):
-    response = HttpResponse((Path(settings.BASE_DIR) / 'static/pwa/sw.js').read_text(encoding='utf-8'), content_type='application/javascript')
+    sw_path = Path(settings.BASE_DIR) / 'static/pwa/sw.js'
+    try:
+        content = sw_path.read_text(encoding='utf-8')
+    except OSError:
+        raise Http404('Service worker não encontrado.')
+    response = HttpResponse(content, content_type='application/javascript')
     response['Service-Worker-Allowed'] = '/'
     response['Cache-Control'] = 'no-cache, no-store, must-revalidate'
     return response

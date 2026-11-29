@@ -46,7 +46,8 @@ class ClienteDetailView(LoginRequiredMixin, generic.DetailView):
         ctx["unidades"] = self.object.unidades.all()
         ctx["contatos"] = self.object.contatos.all()
         ctx["equipamentos"] = self.object.equipamentos.all() if hasattr(self.object, "equipamentos") else []
-        if self.request.membership.role == 'TECNICO':
+        role = getattr(getattr(self.request, 'membership', None), 'role', '')
+        if role == 'TECNICO':
             from operacao.technician_access import scoped_records
             ctx['unidades'] = scoped_records(self.request.user, self.object.unidades.all(), 'unidade')
             ctx['equipamentos'] = scoped_records(self.request.user, self.object.equipamentos.all(), 'equipamento')

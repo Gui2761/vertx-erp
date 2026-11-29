@@ -126,23 +126,31 @@ def editar(request, resource, pk=None):
         from ordens.services import visiveis
         from .technician_access import scoped_records
         for field in ['cliente','unidade','equipamento']:
-            form.fields[field].queryset=scoped_records(request.user,form.fields[field].queryset,field)
-        form.fields['ordem'].queryset = visiveis(request.user)
-        for field in ['fiscal', 'contrato', 'orcamento', 'fornecedor']:
-            form.fields[field].queryset = form.fields[field].queryset.none()
-        for field in ['funcionario','compra','venda']:
-            form.fields[field].queryset=form.fields[field].queryset.none()
-        form.fields['disponivel_portal'].disabled = True
-        form.fields['tecnico'].queryset = form.fields['tecnico'].queryset.filter(usuario=request.user)
-        form.fields['chamado'].queryset = queryset(request.user, 'chamado')
+            if field in form.fields:
+                form.fields[field].queryset=scoped_records(request.user,form.fields[field].queryset,field)
+        if 'ordem' in form.fields:
+            form.fields['ordem'].queryset = visiveis(request.user)
+        for field in ['fiscal', 'contrato', 'orcamento', 'fornecedor', 'funcionario', 'compra', 'venda']:
+            if field in form.fields:
+                form.fields[field].queryset = form.fields[field].queryset.none()
+        if 'disponivel_portal' in form.fields:
+            form.fields['disponivel_portal'].disabled = True
+        if 'tecnico' in form.fields:
+            form.fields['tecnico'].queryset = form.fields['tecnico'].queryset.filter(usuario=request.user)
+        if 'chamado' in form.fields:
+            form.fields['chamado'].queryset = queryset(request.user, 'chamado')
     if resource=='documento' and effective_role(request.user)=='RH':
         for field in ['cliente','unidade','equipamento','tecnico','fornecedor','chamado','ordem','contrato','orcamento','fiscal','peca','compra','venda']:
-            form.fields[field].queryset=form.fields[field].queryset.none()
-        form.fields['disponivel_portal'].disabled=True
+            if field in form.fields:
+                form.fields[field].queryset=form.fields[field].queryset.none()
+        if 'disponivel_portal' in form.fields:
+            form.fields['disponivel_portal'].disabled=True
     if resource=='documento' and effective_role(request.user) in ['PDV','VENDEDOR']:
         for field in ['funcionario','compra','fiscal','contrato','orcamento','fornecedor','tecnico','chamado','ordem','equipamento','unidade']:
-            form.fields[field].queryset=form.fields[field].queryset.none()
-        form.fields['venda'].queryset=form.fields['venda'].queryset.filter(Q(criado_por=request.user)|Q(vendedor=request.user))
+            if field in form.fields:
+                form.fields[field].queryset=form.fields[field].queryset.none()
+        if 'venda' in form.fields:
+            form.fields['venda'].queryset=form.fields['venda'].queryset.filter(Q(criado_por=request.user)|Q(vendedor=request.user))
     if resource == 'conhecimento':
         from ordens.services import visiveis
         form.fields['ordem'].queryset = visiveis(request.user)
@@ -503,12 +511,15 @@ def pesquisa(request):
     text = request.GET.get('q', '').strip()[:100]
     sections = []
     if len(text) >= 2:
-        sources = [('Clientes', Cliente.objects.filter(nome_razao_social__icontains=text), 'clientes:cliente_detail'), ('Unidades', Unidade.objects.filter(nome__icontains=text), 'clientes:unidade_detail'),
-                   ('Equipamentos', Equipamento.objects.filter(Q(nome__icontains=text) | Q(patrimonio__icontains=text) | Q(codigo_interno__icontains=text) | Q(numero_serie__icontains=text)), 'equipamentos:equipamento_detail'),
-                   ('Ordens de serviço', visiveis(request.user).filter(Q(numero_personalizado__icontains=text) | Q(defeito__icontains=text)), 'ordens:detalhe')]
-        sources[1] = ('Unidades', sources[1][1], 'clientes:cliente_detail')
-        commercial_role=effective_role(request.user) in ['PDV','VENDEDOR','COMPRAS']
-        if commercial_role: sources=sources[:1]
+        sources = [
+            ('Clientes', Cliente.objects.filter(nome_razao_social__icontains=text), 'clientes:cliente_detail'),
+            ('Unidades', Unidade.objects.filter(nome__icontains=text), 'clientes:cliente_detail'),
+            ('Equipamentos', Equipamento.objects.filter(Q(nome__icontains=text) | Q(patrimonio__icontains=text) | Q(codigo_interno__icontains=text) | Q(numero_serie__icontains=text)), 'equipamentos:equipamento_detail'),
+            ('Ordens de serviço', visiveis(request.user).filter(Q(numero_personalizado__icontains=text) | Q(defeito__icontains=text)), 'ordens:detalhe')
+        ]
+        commercial_role = effective_role(request.user) in ['PDV', 'VENDEDOR', 'COMPRAS']
+        if commercial_role:
+            sources = sources[:1]
         if effective_role(request.user) in ['ADMIN', 'GESTOR', 'TECNICO']:
             calls = queryset(request.user, 'chamado').filter(Q(titulo__icontains=text) | Q(descricao__icontains=text))
             number = text.upper().removeprefix('CH-')
@@ -517,7 +528,10 @@ def pesquisa(request):
             sources.append(('Chamados', calls, 'operacao:chamado_detalhe'))
         os_number = text.upper().removeprefix('OS-')
         if os_number.isdigit() and not commercial_role:
-            sources[3] = ('Ordens de serviço', sources[3][1] | visiveis(request.user).filter(pk=int(os_number)), 'ordens:detalhe')
+            os_entry = next((s for s in sources if s[0] == 'Ordens de serviço'), None)
+            if os_entry is not None:
+                idx = sources.index(os_entry)
+                sources[idx] = ('Ordens de serviço', os_entry[1] | visiveis(request.user).filter(pk=int(os_number)), 'ordens:detalhe')
         if allowed(request.user, 'contratos'):
             sources.append(('Contratos', g.Contrato.objects.filter(numero__icontains=text), 'gestao:contrato_detalhe'))
         if allowed(request.user,'estoque'):

@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from datetime import timedelta
+import uuid
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db.models import Q
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
@@ -413,7 +415,11 @@ def carteira_obrigacoes(request):
 @login_required
 def confirmar_comunicacao(request, token):
     _require_escrita(request)
-    com = get_object_or_404(ComunicacaoClienteContabil, token_confirmacao=token)
+    try:
+        uuid_token = uuid.UUID(str(token))
+    except (ValueError, TypeError, AttributeError):
+        raise Http404('Token de confirmação inválido.')
+    com = get_object_or_404(ComunicacaoClienteContabil, token_confirmacao=uuid_token)
     cs.confirmar_recebimento_comunicacao(request.user, com)
     messages.success(request, 'Confirmação de recebimento registrada com sucesso.')
     if com.pendencia_id:

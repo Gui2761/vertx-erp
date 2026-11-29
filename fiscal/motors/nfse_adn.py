@@ -49,10 +49,13 @@ class MotorNFSeADN:
         tomador_obj = documento.cliente
 
         # Prestador
+        cnpj_prestador = getattr(estab, 'cnpj', None) or '11222333000181'
+        razao_prestador = getattr(estab, 'nome', None) or 'Prestador Vertyx Tecnologia'
+        im_prestador = getattr(estab, 'inscricao_estadual', None) or getattr(estab, 'inscricao_municipal', None) or '12345678'
         prestador = PrestadorDPS(
-            cnpj=estab.cnpj if hasattr(estab, 'cnpj') and estab.cnpj else '11222333000181',
-            razao_social=estab.nome or 'Prestador Vertyx Tecnologia',
-            inscricao_municipal=estab.inscricao_estadual or '12345678',
+            cnpj=cnpj_prestador,
+            razao_social=razao_prestador,
+            inscricao_municipal=im_prestador,
             opcao_simples=OpcaoSimplesNacional.OPTANTE_ME_EPP
         )
 

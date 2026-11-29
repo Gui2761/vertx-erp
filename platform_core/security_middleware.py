@@ -119,9 +119,10 @@ class RateLimitAndBruteForceMiddleware(MiddlewareMixin):
                     details={'retry_after': remaining},
                     severity='CRITICAL',
                 )
+                tempo_msg = f"{max(1, (remaining + 59) // 60)} minuto(s)" if remaining >= 60 else f"{remaining} segundo(s)"
                 msg = (
                     f'Muitas tentativas de autenticação inválidas consecutivas. '
-                    f'Por segurança cibernética, o acesso deste IP foi temporariamente restringido por {remaining // 60} minutos. '
+                    f'Por segurança cibernética, o acesso deste IP foi temporariamente restringido por {tempo_msg}. '
                     f'Tente novamente mais tarde.'
                 )
                 resp = HttpResponse(msg, status=429, content_type='text/plain; charset=utf-8')

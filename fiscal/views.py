@@ -115,7 +115,10 @@ def danfse(request, pk):
     from fiscal.nfse.danfse import gerar_danfse_pdf
 
     motor = MotorNFSeADN()
-    dados_dps = motor.converter_para_dados_dps(doc)
+    try:
+        dados_dps = motor.converter_para_dados_dps(doc)
+    except ValidationError as exc:
+        return HttpResponseBadRequest('; '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
     danfse_dados = {
         'chave_acesso': doc.chave or f"352611{dados_dps.prestador.cnpj[:14]}55001{doc.numero or 1:0>10}",
         'numero_nfse': str(doc.numero or 1),

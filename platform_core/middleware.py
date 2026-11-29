@@ -205,6 +205,6 @@ class OrganizationMiddleware:
         else:
             with tenant_context(request.organization):
                 response = self.get_response(request)
-        if request.path != '/health/' and not request.path.startswith(('/static/', '/sw.js', '/manifest.webmanifest', '/manifest-pdv.webmanifest')):
+        if request.path != '/health/' and not request.path.startswith(('/static/', '/sw.js')) and 'manifest' not in request.path:
             response['Cache-Control'] = 'private, no-store'
         return response

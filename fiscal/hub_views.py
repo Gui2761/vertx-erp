@@ -33,12 +33,14 @@ def _default_estabelecimento():
     estab = FilialEmpresa.objects.filter(ativo=True).first()
     if estab is None:
         org = current_organization()
+        if org is None:
+            raise ValidationError('Nenhuma organização ativa selecionada no contexto.')
         estab = FilialEmpresa.objects.create(
             organization=org,
             codigo='MATRIZ',
-            nome=org.nome_fantasia or org.razao_social or 'Matriz',
-            cnpj=org.cnpj or '',
-            endereco=org.endereco or '',
+            nome=getattr(org, 'nome_fantasia', None) or getattr(org, 'razao_social', None) or 'Matriz',
+            cnpj=getattr(org, 'cnpj', None) or '',
+            endereco=getattr(org, 'endereco', None) or '',
             ativo=True,
         )
     return estab

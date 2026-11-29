@@ -206,7 +206,8 @@ def reabrir(request, pk):
 def assinatura_imagem(request, pk, assinatura_id):
     ordem = ordem_permitida(request, pk)
     assinatura = get_object_or_404(Assinatura, pk=assinatura_id, ordem=ordem)
-    response = HttpResponse(base64.b64decode(assinatura.imagem), content_type='image/png')
+    raw_data = assinatura.imagem.split(',', 1)[-1] if ',' in assinatura.imagem else assinatura.imagem
+    response = HttpResponse(base64.b64decode(raw_data), content_type='image/png')
     response['Cache-Control'] = 'private, no-store'
     return response
 
