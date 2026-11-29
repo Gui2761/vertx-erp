@@ -134,9 +134,10 @@ def cadastro_inicial(request):
             return redirect('operacao:cadastro_inicial')
 
         elif acao == 'salvar_certificado':
+            from fiscal.nfce.cert_vault import store_certificate_a1
             cert_file = request.FILES.get('certificado_arquivo')
             cert_b64 = request.POST.get('certificado_base64', '').strip()
-            cert_nome = request.POST.get('certificado_nome', 'certificado.pfx').strip()
+            cert_nome = (cert_file.name if cert_file else request.POST.get('certificado_nome', 'certificado.pfx')).strip() or 'certificado.pfx'
             senha = request.POST.get('certificado_senha', '').strip()
 
             pfx_bytes = None
@@ -156,110 +157,25 @@ def cadastro_inicial(request):
                 return redirect('operacao:cadastro_inicial')
 
             try:
-                from cryptography import x509
-                from cryptography.hazmat.primitives.serialization import pkcs12
-                from cryptography.hazmat.primitives import serialization
-                from cryptography.x509.oid import NameOID
-
-                password_bytes = senha.encode('utf-8') if senha else None
-                try:
-                    private_key, cert, additional_certs = pkcs12.load_key_and_certificates(pfx_bytes, password_bytes)
-                except Exception:
-                    messages.error(request, '❌ Senha do certificado inválida ou arquivo .pfx / .p12 corrompido. Verifique a senha e tente novamente.')
-                    return redirect('operacao:cadastro_inicial')
-
-                if not cert:
-                    messages.error(request, 'Não foi possível ler um certificado X.509 válido do arquivo informado.')
-                    return redirect('operacao:cadastro_inicial')
-
-                cnpj_extraido = ''
-                try:
-                    from fiscal.nfce.certificates import cnpj_certificado
-                    cnpj_extraido = cnpj_certificado(cert)
-                except Exception:
-                    subject_str = cert.subject.rfc4514_string()
-                    cnpj_match = re.search(r'\b(\d{14})\b', subject_str)
-                    if cnpj_match:
-                        cnpj_extraido = cnpj_match.group(1)
-
-                titular = ''
-                for attr in cert.subject:
-                    if attr.oid == NameOID.COMMON_NAME:
-                        titular = attr.value
-                        break
-                if not titular:
-                    for attr in cert.subject:
-                        if attr.oid == NameOID.ORGANIZATION_NAME:
-                            titular = attr.value
-                            break
-                if not titular:
-                    titular = org.razao_social or org.nome_fantasia or 'Empresa'
-
-                emissor = ''
-                for attr in cert.issuer:
-                    if attr.oid == NameOID.COMMON_NAME:
-                        emissor = attr.value
-                        break
-                if not emissor:
-                    emissor = 'Autoridade Certificadora ICP-Brasil'
-
-                valido_de = cert.not_valid_before_utc
-                valido_ate = cert.not_valid_after_utc
-                now_utc = datetime.now(dt_tz.utc)
-
-                if valido_ate < now_utc:
-                    messages.warning(request, f'⚠️ Atenção: Este certificado expirou em {valido_ate.strftime("%d/%m/%Y")}.')
-
-                der_bytes = cert.public_bytes(serialization.Encoding.DER)
-                sha256_fp = hashlib.sha256(der_bytes).hexdigest()
-                ref_cofre = f"cofre://{uuid.uuid4()}"
-
-                for prev in CredencialFiscal.objects.filter(organization=org, ativa=True):
-                    prev.ativa = False
-                    prev._service_write = True
-                    prev.save()
-
-                cred = CredencialFiscal(
-                    organization=org,
-                    referencia=ref_cofre,
-                    mecanismo='REFERENCIA',
-                    ambiente='HOMOLOGACAO' if fiscal_cfg.ambiente_fiscal == 'SANDBOX' else 'PRODUCAO',
-                    expira_em=valido_ate,
-                    ativa=True,
-                    versao=1
+                amb_alvo = 'HOMOLOGACAO' if fiscal_cfg.ambiente_fiscal == 'SANDBOX' else 'PRODUCAO'
+                saved = store_certificate_a1(
+                    org,
+                    empresa_cfg,
+                    pfx_bytes,
+                    senha,
+                    filename=cert_nome,
+                    ambiente=amb_alvo,
                 )
-                cred._service_write = True
-                cred.save()
-
-                for cfg in ConfiguracaoFiscal.objects.filter(estabelecimento__organization=org, ambiente=cred.ambiente):
-                    if not VinculoCredencialFiscal.objects.filter(configuracao=cfg, credencial=cred).exists():
-                        vinculo = VinculoCredencialFiscal(configuracao=cfg, credencial=cred)
-                        vinculo._service_write = True
-                        vinculo.save()
-
-                if not isinstance(empresa_cfg.retencoes_informativas, dict):
-                    empresa_cfg.retencoes_informativas = {}
-
-                empresa_cfg.retencoes_informativas['certificado_a1'] = {
-                    'ativo': True,
-                    'nome_arquivo': cert_nome,
-                    'titular': titular,
-                    'cnpj': cnpj_extraido or org.cnpj,
-                    'valido_de': valido_de.strftime('%d/%m/%Y'),
-                    'valido_ate': valido_ate.strftime('%d/%m/%Y'),
-                    'emissor': emissor,
-                    'fingerprint_sha256': sha256_fp,
-                    'serial_number': str(cert.serial_number),
-                    'referencia_cofre': ref_cofre,
-                    'cadastrado_em': timezone.now().strftime('%d/%m/%Y %H:%M'),
-                }
-                empresa_cfg.save()
-
-                if cnpj_extraido and not org.cnpj:
-                    org.cnpj = cnpj_extraido
-                    org.save()
-
-                messages.success(request, f'✅ Certificado Digital A1 validado e instalado com sucesso! Titular: {titular} · Validade até {valido_ate.strftime("%d/%m/%Y")}')
+                if saved.get('expirado'):
+                    messages.warning(request, f'⚠️ Atenção: Este certificado expirou em {saved.get("valido_ate")}.')
+                else:
+                    messages.success(
+                        request,
+                        f'✅ Certificado Digital A1 validado e persistido no cofre seguro! Titular: {saved.get("titular")} · Validade até {saved.get("valido_ate")}'
+                    )
+            except ValidationError as exc:
+                err_msg = '; '.join(exc.messages) if hasattr(exc, 'messages') else str(exc)
+                messages.error(request, f'❌ {err_msg}')
             except Exception as err:
                 messages.error(request, f'Erro ao processar certificado digital: {err}')
             return redirect('operacao:cadastro_inicial')
@@ -267,9 +183,10 @@ def cadastro_inicial(request):
         elif acao == 'gerar_certificado_teste':
             try:
                 from cryptography import x509
-                from cryptography.hazmat.primitives import hashes, serialization
+                from cryptography.hazmat.primitives import hashes
                 from cryptography.hazmat.primitives.asymmetric import rsa
                 from cryptography.x509.oid import NameOID, ObjectIdentifier
+                from fiscal.nfce.cert_vault import persist_certificate_bundle
 
                 key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
                 cnpj_val = re.sub(r'\D', '', org.cnpj or '').zfill(14)
@@ -301,91 +218,38 @@ def cadastro_inicial(request):
                     .sign(key, hashes.SHA256())
                 )
 
-                der_bytes = cert.public_bytes(serialization.Encoding.DER)
-                sha256_fp = hashlib.sha256(der_bytes).hexdigest()
-                ref_cofre = f"cofre://{uuid.uuid4()}"
-
-                for prev in CredencialFiscal.objects.filter(organization=org, ativa=True):
-                    prev.ativa = False
-                    prev._service_write = True
-                    prev.save()
-
-                cred = CredencialFiscal(
-                    organization=org,
-                    referencia=ref_cofre,
-                    mecanismo='REFERENCIA',
+                persist_certificate_bundle(
+                    org,
+                    empresa_cfg,
+                    cert,
+                    key,
+                    filename=f'certificado_teste_{cnpj_val}.pfx',
                     ambiente='HOMOLOGACAO',
-                    expira_em=valido_ate,
-                    ativa=True,
-                    versao=1
+                    emissor_override='Autoridade Certificadora VERTYX (Homologação)',
                 )
-                cred._service_write = True
-                cred.save()
-
-                for cfg in ConfiguracaoFiscal.objects.filter(estabelecimento__organization=org, ambiente=cred.ambiente):
-                    if not VinculoCredencialFiscal.objects.filter(configuracao=cfg, credencial=cred).exists():
-                        vinculo = VinculoCredencialFiscal(configuracao=cfg, credencial=cred)
-                        vinculo._service_write = True
-                        vinculo.save()
-
-                if not isinstance(empresa_cfg.retencoes_informativas, dict):
-                    empresa_cfg.retencoes_informativas = {}
-
-                empresa_cfg.retencoes_informativas['certificado_a1'] = {
-                    'ativo': True,
-                    'nome_arquivo': f'certificado_teste_{cnpj_val}.pfx',
-                    'titular': subject_cn,
-                    'cnpj': cnpj_val,
-                    'valido_de': now.strftime('%d/%m/%Y'),
-                    'valido_ate': valido_ate.strftime('%d/%m/%Y'),
-                    'emissor': 'Autoridade Certificadora VERTYX (Homologação)',
-                    'fingerprint_sha256': sha256_fp,
-                    'serial_number': str(cert.serial_number),
-                    'referencia_cofre': ref_cofre,
-                    'cadastrado_em': timezone.now().strftime('%d/%m/%Y %H:%M'),
-                }
-                empresa_cfg.save()
                 messages.success(request, f'🧪 Certificado A1 de Testes/Homologação gerado com sucesso! Titular: {subject_cn} · Válido por 1 ano.')
             except Exception as err:
                 messages.error(request, f'Erro ao gerar certificado de teste: {err}')
             return redirect('operacao:cadastro_inicial')
 
         elif acao == 'remover_certificado':
-            if isinstance(empresa_cfg.retencoes_informativas, dict) and 'certificado_a1' in empresa_cfg.retencoes_informativas:
-                empresa_cfg.retencoes_informativas.pop('certificado_a1', None)
-                empresa_cfg.save()
-            for prev in CredencialFiscal.objects.filter(organization=org, ativa=True):
-                prev.ativa = False
-                prev._service_write = True
-                prev.save()
+            from fiscal.nfce.cert_vault import remove_certificate_a1
+            remove_certificate_a1(org, empresa_cfg)
             messages.info(request, 'Certificado digital desvinculado.')
             return redirect('operacao:cadastro_inicial')
 
-    # Recupera informações do certificado digital A1
-    cert_info = {}
-    if isinstance(empresa_cfg.retencoes_informativas, dict):
-        cert_info = empresa_cfg.retencoes_informativas.get('certificado_a1', {})
-
+    # Recupera informações unificadas do certificado digital A1
+    from fiscal.nfce.cert_vault import resolve_certificate_status
+    cert_status = resolve_certificate_status(org, empresa=empresa_cfg)
+    cert_info = cert_status if (cert_status.get('tem_certificado') or cert_status.get('expirado')) else {}
     credencial_fiscal = CredencialFiscal.objects.filter(organization=org, ativa=True).order_by('-id').first()
-    if credencial_fiscal:
-        if not cert_info:
-            cert_info = {
-                'ativo': True,
-                'titular': org.razao_social or org.nome_fantasia or 'TECNOLMED',
-                'cnpj': org.cnpj,
-                'valido_ate': credencial_fiscal.expira_em.strftime('%d/%m/%Y') if credencial_fiscal.expira_em else 'Indefinido',
-                'emissor': 'ICP-Brasil (Cofre Seguro)',
-                'referencia_cofre': credencial_fiscal.referencia,
-            }
-        else:
-            cert_info['referencia_cofre'] = credencial_fiscal.referencia
 
     # Calcula completude do setup
     tem_cnpj = bool(org.cnpj)
     tem_endereco = bool(org.endereco and org.cidade and org.uf)
     tem_banco = contas.exists()
     tem_fiscal = bool(empresa_cfg.inscricao_estadual or empresa_cfg.crt)
-    tem_certificado = bool(cert_info and cert_info.get('ativo'))
+    tem_certificado = bool(cert_status.get('tem_certificado'))
     pontos = sum([tem_cnpj, tem_endereco, tem_banco, tem_fiscal, tem_certificado])
     percentual_pronto = int((pontos / 5) * 100)
 

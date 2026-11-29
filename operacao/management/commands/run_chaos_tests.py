@@ -50,6 +50,9 @@ class Command(BaseCommand):
             ('PDV Comprovante: Fallback Seguro Sem Organização (None)', self.test_receipt_org_none),
             ('PDV Comprovante: Venda Com Snapshot Vazio / Sem Itens', self.test_receipt_empty_snapshot),
             ('PDV Produção: Comprovante da Venda Real (VENDA-000074)', self.test_real_sale_receipt),
+            ('Fiscal NFC-e: Tela /fiscal/configuracao/ Sem Erro 500', self.test_fiscal_configuracao_view),
+            ('Fiscal Cofre A1: Criptografia PKCS#12 + Isolamento Tenant', self.test_cert_vault_roundtrip_and_isolation),
+            ('PDV + Certificado A1: Comprovante Reconhece Certificado Ativo', self.test_pdv_receipt_recognizes_certificado_a1),
         ]
 
         passed = 0
@@ -310,3 +313,95 @@ class Command(BaseCommand):
             assert resp.status_code == 200, f'Status esperado 200, obtido {resp.status_code}'
             assert len(resp.content) > 5000, f'Conteúdo muito pequeno: {len(resp.content)} bytes'
             assert b'NFC-e' in resp.content or b'DANFE' in resp.content or b'COMPROVANTE' in resp.content
+
+    def test_fiscal_configuracao_view(self):
+        from fiscal.nfce.views import configuracao
+        org = Organization.objects.filter(slug='tecnolmed-gestao-clinica-ltda-000186').first() or Organization.objects.first()
+        membership = org.memberships.filter(role='ADMIN', status='ATIVO').first() or org.memberships.first()
+        if not membership:
+            return
+        with tenant_context(org):
+            rf = RequestFactory()
+            req = rf.get('/fiscal/configuracao/')
+            req.user = membership.user
+            req.organization = org
+            req.membership = membership
+            resp = configuracao(req)
+            assert resp.status_code == 200, f'Status esperado 200 em /fiscal/configuracao/, obtido {resp.status_code}'
+            assert b'Configura' in resp.content and b'Certificado Digital A1' in resp.content
+
+    def test_cert_vault_roundtrip_and_isolation(self):
+        from datetime import datetime, timedelta, timezone as dt_tz
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.hazmat.primitives.serialization import pkcs12
+        from cryptography.x509.oid import NameOID
+        from fiscal.nfce.cert_vault import load_tenant_certificate_and_key, store_certificate_a1
+        from platform_core.models import ConfiguracaoEmpresa
+
+        orgs = list(Organization.objects.filter(status='ATIVA')[:2])
+        if len(orgs) < 2:
+            return
+        org_a, org_b = orgs[0], orgs[1]
+
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        subject = issuer = x509.Name([
+            x509.NameAttribute(NameOID.COUNTRY_NAME, 'BR'),
+            x509.NameAttribute(NameOID.COMMON_NAME, 'TESTE COFRE VERTYX:39966868000186'),
+        ])
+        now = datetime.now(dt_tz.utc)
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(issuer)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(days=1))
+            .not_valid_after(now + timedelta(days=365))
+            .sign(key, hashes.SHA256())
+        )
+        pfx_bytes = pkcs12.serialize_key_and_certificates(
+            b'vertyx',
+            key,
+            cert,
+            None,
+            serialization.BestAvailableEncryption(b'SenhaForte123'),
+        )
+
+        with transaction.atomic():
+            with tenant_context(org_a):
+                emp_a, _ = ConfiguracaoEmpresa.objects.get_or_create(organization=org_a)
+                saved = store_certificate_a1(org_a, emp_a, pfx_bytes, 'SenhaForte123', filename='teste.pfx', ambiente='HOMOLOGACAO')
+                assert saved['ativo'] is True
+                loaded_cert, loaded_key = load_tenant_certificate_and_key(org_a, empresa=emp_a)
+                assert loaded_cert is not None and loaded_key is not None, 'Falha ao descriptografar certificado da Org A'
+                # Isolamento criptográfico: Org B NÃO consegue descriptografar o blob cifrado da Org A!
+                leaked_cert, leaked_key = load_tenant_certificate_and_key(org_b, empresa=emp_a)
+                assert leaked_cert is None and leaked_key is None, 'Quebra de isolamento criptográfico entre tenants!'
+            transaction.set_rollback(True)
+
+    def test_pdv_receipt_recognizes_certificado_a1(self):
+        org = Organization.objects.filter(slug='tecnolmed-gestao-clinica-ltda-000186').first()
+        if not org:
+            return
+        membership = org.memberships.filter(status='ATIVO').first()
+        if not membership:
+            return
+        with tenant_context(org):
+            venda = m.Venda.objects.filter(public_id='ad644b47-c911-4eb1-a353-7082671a1cd1').first()
+            if not venda:
+                venda = m.Venda.objects.filter(status='FINALIZADA').order_by('-id').first()
+            if not venda:
+                return
+            rf = RequestFactory()
+            req = rf.get(f'/pdv/vendas/{venda.public_id}/comprovante/')
+            req.user = membership.user
+            req.organization = org
+            req.membership = membership
+            resp = sale(req, venda.public_id, receipt=True)
+            assert resp.status_code == 200
+            if str((venda.snapshot or {}).get('tipo_emissao', '')).upper() in ('NFCE', 'NFC-E'):
+                from fiscal.nfce.cert_vault import resolve_certificate_status
+                if resolve_certificate_status(org).get('tem_certificado'):
+                    assert b'NFC-e com Valor Fiscal' in resp.content, 'Comprovante nao reconheceu certificado A1 ativo!'

@@ -26,9 +26,10 @@ def audit_templates():
     print_header("AUDITORIA 1: PARSING E SINTAXE DE TEMPLATES")
     template_dirs = [Path(settings.BASE_DIR) / 'templates']
     for app_config in apps.get_app_configs():
-        app_templates = Path(app_config.path) / 'templates'
-        if app_templates.exists():
-            template_dirs.append(app_templates)
+        if str(settings.BASE_DIR) in str(app_config.path):
+            app_templates = Path(app_config.path) / 'templates'
+            if app_templates.exists():
+                template_dirs.append(app_templates)
 
     total_templates = 0
     errors = []
@@ -195,11 +196,12 @@ def audit_static_references():
         for sdir in static_dirs:
             if (sdir / asset_path).exists():
                 return True
-        # Verifica nos apps
+        # Verifica nos apps do projeto
         for app_config in apps.get_app_configs():
-            app_static = Path(app_config.path) / 'static'
-            if (app_static / asset_path).exists():
-                return True
+            if str(settings.BASE_DIR) in str(app_config.path):
+                app_static = Path(app_config.path) / 'static'
+                if (app_static / asset_path).exists():
+                    return True
         return False
 
     template_dirs = [Path(settings.BASE_DIR) / 'templates']

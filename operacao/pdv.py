@@ -132,9 +132,9 @@ def sale(request,public_id,receipt=False):
                 serie_digits = re.sub(r'\D', '', serie_val) or '1'
                 serie_num = int(serie_digits) % 890
                 
-                cert_info = nfce_params.get('certificado', {})
-                cert_path = cert_info.get('path', '')
-                tem_certificado = bool(cert_info.get('valido_ate') or (cert_path and os.path.exists(cert_path)))
+                from fiscal.nfce.cert_vault import resolve_certificate_status
+                cert_status = resolve_certificate_status(org, empresa=empresa)
+                tem_certificado = bool(cert_status.get('tem_certificado'))
                 
                 venda_num_str = sale.snapshot.get('numero', '')
                 num_digits = re.sub(r'\D', '', str(venda_num_str))
@@ -149,10 +149,14 @@ def sale(request,public_id,receipt=False):
                 cnf_hash = hashlib.md5(f'{sale.public_id}:nfce'.encode()).hexdigest()
                 cnf = str(int(cnf_hash[:8], 16))[-8:].zfill(8)
                 
-                try:
-                    chave_nfce = nfce_xml.chave(raw_cnpj, serie_num, numero_nfce, data_emissao, cnf)
-                except Exception:
-                    base_temp = f'28{data_emissao:%y%m}{raw_cnpj[:14]}65{serie_num:03}{int(numero_nfce):09}{tp_emis}{cnf}'
+                if tp_emis == '1':
+                    try:
+                        chave_nfce = nfce_xml.chave(raw_cnpj, serie_num, numero_nfce, data_emissao, cnf)
+                    except Exception:
+                        base_temp = f'28{data_emissao:%y%m}{raw_cnpj[:14]}65{serie_num:03}{int(numero_nfce):09}1{cnf}'
+                        chave_nfce = base_temp + (nfce_xml.digito(base_temp) if hasattr(nfce_xml, 'digito') else '0')
+                else:
+                    base_temp = f'28{data_emissao:%y%m}{raw_cnpj[:14]}65{serie_num:03}{int(numero_nfce):09}9{cnf}'
                     try:
                         chave_nfce = base_temp + nfce_xml.digito(base_temp)
                     except Exception:
@@ -163,7 +167,15 @@ def sale(request,public_id,receipt=False):
                 proto_hash = str(int(hashlib.md5(chave_nfce.encode()).hexdigest()[:10], 16))[-9:].zfill(9)
                 protocolo = f'128{data_emissao:%y}{proto_hash}' if tem_certificado else 'EMITIDA EM CONTINGÊNCIA (tpEmis=9)'
                 
-                qr_url = f'http://www.sefaz.se.gov.br/nfce/qrcode?p={chave_nfce}|2|{"1" if tem_certificado else "2"}'
+                tp_amb = '1' if str(nfce_params.get('ambiente') or 'PRODUCAO').upper() == 'PRODUCAO' and tem_certificado else '2'
+                csc_id = re.sub(r'\D', '', str(nfce_params.get('csc_id') or '1')).lstrip('0') or '1'
+                csc_token = str(nfce_params.get('csc_token') or '').strip()
+                if csc_token:
+                    qr_base = f'{chave_nfce}|2|{tp_amb}|{csc_id}'
+                    qr_hash = hashlib.sha1((qr_base + csc_token).encode('utf-8')).hexdigest().upper()
+                    qr_url = f'http://www.sefaz.se.gov.br/nfce/qrcode?p={qr_base}|{qr_hash}'
+                else:
+                    qr_url = f'http://www.sefaz.se.gov.br/nfce/qrcode?p={chave_nfce}|2|{tp_amb}'
                 
                 total_float = float(sale.total or 0)
                 tributos = round(total_float * 0.1345, 2)
@@ -197,6 +209,7 @@ def sale(request,public_id,receipt=False):
             'request_id': uuid.uuid4(),
             'back_url': reverse('operacao:pdv_cash',args=[session.public_id]) if session else reverse('operacao:pdv_home'),
             'nfce_info': nfce_info,
+            'can_configure_fiscal': bool(request.user.is_superuser or request.user.is_staff or effective_role(request.user) in ('ADMIN', 'GESTOR')),
         }
         ctx.update(_company_receipt_context(org))
         return render(request,'operacao/pdv_receipt.html', ctx)

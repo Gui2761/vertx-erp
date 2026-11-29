@@ -250,7 +250,7 @@
       </div>
       <h1 class="h3 text-white fw-bold mb-1">Configuração Fiscal</h1>
       <p class="text-secondary small mb-0">
-        Preparação da NFC-e · <strong class="text-light">{{ request.organization.display_name }}</strong> · Homologação local segura
+        Preparação da NFC-e · <strong class="text-light">{% if org %}{{ org.display_name }}{% else %}Organização{% endif %}</strong> · Homologação e Produção SEFAZ
       </p>
     </div>
     <div class="d-flex align-items-center gap-2">
@@ -263,24 +263,24 @@
     </div>
   </div>
 
-  <div class="alert {% if cert_info.status and 'válido' in cert_info.status|lower %}alert-success{% else %}alert-warning{% endif %} d-flex align-items-center justify-content-between flex-wrap gap-3 p-3 rounded-3 mb-4" style="{% if cert_info.status and 'válido' in cert_info.status|lower %}background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.3); color: #34d399;{% else %}background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); color: #fbbf24;{% endif %}">
+  <div class="alert {% if cert_info.tem_certificado %}alert-success{% else %}alert-warning{% endif %} d-flex align-items-center justify-content-between flex-wrap gap-3 p-3 rounded-3 mb-4" style="{% if cert_info.tem_certificado %}background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.3); color: #34d399;{% else %}background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); color: #fbbf24;{% endif %}">
     <div class="d-flex align-items-center gap-3">
-      {% if cert_info.status and 'válido' in cert_info.status|lower %}
+      {% if cert_info.tem_certificado %}
         <i class="bi bi-shield-check fs-2 text-success"></i>
         <div>
-          <strong class="text-white d-block mb-1">MÓDULO FISCAL NFC-E ATIVO & CONECTADO</strong>
-          <span>Token CSC configurado e Certificado Digital A1 ativo. Transmissão em tempo real à SEFAZ habilitada.</span>
+          <strong class="text-white d-block mb-1">MÓDULO FISCAL NFC-E ATIVO &amp; CERTIFICADO VINCULADO</strong>
+          <span>Certificado Digital A1 (<strong>{{ cert_info.titular|default:'ICP-Brasil' }}</strong>) válido até <strong>{{ cert_info.valido_ate }}</strong>{% if csc_token %} e Token CSC registrado{% endif %}.</span>
         </div>
       {% else %}
         <i class="bi bi-shield-exclamation fs-2 text-warning"></i>
         <div>
-          <strong class="text-white d-block mb-1">CSC DA SEFAZ CONFIGURADO · CERTIFICADO DIGITAL A1 PENDENTE</strong>
-          <span>O Token CSC (ID {{ csc_id|default:"2" }}) da SEFAZ está registrado. Para que as notas constem no portal da SEFAZ e evitem a Rejeição 238, anexe o <strong>Certificado Digital A1 (.pfx)</strong> da empresa no Card 3 abaixo.</span>
+          <strong class="text-white d-block mb-1">{% if csc_token %}CSC DA SEFAZ CONFIGURADO · {% endif %}CERTIFICADO DIGITAL A1 PENDENTE</strong>
+          <span>{% if csc_token %}O Token CSC (ID {{ csc_id|default:"2" }}) da SEFAZ está registrado. {% endif %}Para emissão sem contingência e assinatura criptográfica ICP-Brasil na nuvem (Fly.io), anexe o <strong>Certificado Digital A1 (.pfx)</strong> e informe a senha no Card 3 abaixo.</span>
         </div>
       {% endif %}
     </div>
-    <span class="badge {% if cert_info.status and 'válido' in cert_info.status|lower %}bg-success{% else %}bg-warning text-dark{% endif %} px-3 py-2 fs-6">
-      {% if cert_info.status and 'válido' in cert_info.status|lower %}PRODUÇÃO SEFAZ ATIVA{% else %}MODO CONTINGÊNCIA (tpEmis=9){% endif %}
+    <span class="badge {% if cert_info.tem_certificado %}bg-success{% else %}bg-warning text-dark{% endif %} px-3 py-2 fs-6">
+      {% if cert_info.tem_certificado %}CERTIFICADO A1 ATIVO{% else %}MODO CONTINGÊNCIA (tpEmis=9){% endif %}
     </span>
   </div>
 
@@ -293,11 +293,11 @@
           <h2><i class="bi bi-building me-2 text-info"></i>Dados do Emitente</h2>
           <div class="mb-3">
             <label class="form-label text-secondary small fw-bold">Razão Social</label>
-            <input type="text" class="form-control" value="{{ org.razao_social|default:empresa.razao_social|default:'Razão Social da Organização' }}" readonly style="background: rgba(255,255,255,0.05); color: #94a3b8; border-color: rgba(255,255,255,0.1);">
+            <input type="text" class="form-control" value="{% if org and org.razao_social %}{{ org.razao_social }}{% elif org and org.nome_fantasia %}{{ org.nome_fantasia }}{% else %}Razão Social da Organização{% endif %}" readonly style="background: rgba(255,255,255,0.05); color: #94a3b8; border-color: rgba(255,255,255,0.1);">
           </div>
           <div class="mb-3">
             <label class="form-label text-secondary small fw-bold">CNPJ</label>
-            <input type="text" class="form-control" value="{{ org.cnpj|default:empresa.cnpj|default:'CNPJ não informado' }}" readonly style="background: rgba(255,255,255,0.05); color: #94a3b8; border-color: rgba(255,255,255,0.1);">
+            <input type="text" class="form-control" value="{% if org and org.cnpj %}{{ org.cnpj }}{% elif filial and filial.cnpj %}{{ filial.cnpj }}{% else %}CNPJ não informado{% endif %}" readonly style="background: rgba(255,255,255,0.05); color: #94a3b8; border-color: rgba(255,255,255,0.1);">
           </div>
           <div class="row g-2 mb-3">
             <div class="col-md-6">
@@ -386,34 +386,55 @@
       <!-- Card 3: Certificado Digital A1 -->
       <div class="col-lg-6">
         <div class="fc-card h-100">
-          <h2><i class="bi bi-key-fill me-2 text-warning"></i>Certificado Digital A1</h2>
+          <div class="d-flex align-items-center justify-content-between mb-3 border-bottom pb-2" style="border-color: rgba(255,255,255,0.08) !important;">
+            <h2 class="mb-0 border-0 p-0"><i class="bi bi-key-fill me-2 text-warning"></i>Certificado Digital A1</h2>
+            {% if cert_info.tem_certificado or cert_info.status %}
+            <button type="submit" name="acao" value="remover_certificado" formnovalidate class="btn btn-sm btn-outline-danger py-1 px-2" onclick="return confirm('Deseja desvincular o Certificado Digital A1 desta organização?');">
+              <i class="bi bi-trash me-1"></i>Desvincular
+            </button>
+            {% endif %}
+          </div>
           <div class="p-3 rounded-3 mb-3" style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);">
-            {% if cert_info.status %}
-            <div class="d-flex align-items-center gap-2 text-success">
-              <i class="bi bi-shield-fill-check fs-5"></i>
+            {% if cert_info.tem_certificado %}
+            <div class="d-flex align-items-start gap-2 text-success">
+              <i class="bi bi-shield-fill-check fs-4 mt-1"></i>
               <div>
                 <strong class="d-block text-white small">{{ cert_info.status }}</strong>
-                {% if cert_info.subject %}<span class="text-secondary small">{{ cert_info.subject }}</span>{% endif %}
+                {% if cert_info.titular %}<span class="d-block text-light small">{{ cert_info.titular }}</span>{% endif %}
+                {% if cert_info.emissor %}<span class="d-block text-secondary" style="font-size: 0.78rem;">Emissor: {{ cert_info.emissor }}{% if cert_info.filename %} · Arquivo: {{ cert_info.filename }}{% endif %}</span>{% endif %}
+                {% if cert_info.tem_chave_cofre %}
+                  <span class="badge bg-success bg-opacity-25 text-success mt-2" style="font-size: 0.72rem;"><i class="bi bi-cloud-check-fill me-1"></i>Chave A1 persistida no Cofre Criptografado (Fly.io)</span>
+                {% else %}
+                  <span class="badge bg-info bg-opacity-25 text-info mt-2" style="font-size: 0.72rem;"><i class="bi bi-info-circle me-1"></i>Metadados vinculados · Reenvie o .pfx abaixo se desejar atualizar a chave privada no cofre da nuvem</span>
+                {% endif %}
+              </div>
+            </div>
+            {% elif cert_info.expirado %}
+            <div class="d-flex align-items-center gap-2 text-danger">
+              <i class="bi bi-x-octagon-fill fs-5"></i>
+              <div>
+                <strong class="d-block text-white small">{{ cert_info.status }}</strong>
+                <span class="text-secondary small">Envie um novo arquivo .pfx renovado abaixo.</span>
               </div>
             </div>
             {% else %}
             <div class="d-flex align-items-center gap-2 text-warning">
               <i class="bi bi-exclamation-triangle-fill fs-5"></i>
               <div>
-                <strong class="d-block text-white small">Nenhum certificado vinculado</strong>
-                <span class="text-secondary small">Faça upload do arquivo .pfx / .p12 para assinar as notas à SEFAZ.</span>
+                <strong class="d-block text-white small">Nenhum certificado vinculado no servidor</strong>
+                <span class="text-secondary small">Faça upload do arquivo .pfx / .p12 da empresa (mesmo já instalado no Windows) para vinculá-lo ao servidor em nuvem (Fly.io).</span>
               </div>
             </div>
             {% endif %}
           </div>
           <div class="mb-3">
-            <label class="form-label text-white small fw-bold">Arquivo do Certificado (.pfx / .p12)</label>
+            <label class="form-label text-white small fw-bold">{% if cert_info.tem_certificado %}Substituir / Atualizar Arquivo (.pfx / .p12){% else %}Arquivo do Certificado (.pfx / .p12){% endif %}</label>
             <input type="file" name="certificado" accept=".pfx,.p12" class="form-control" style="background: #080d17; color: #fff; border-color: rgba(255,255,255,0.18);">
           </div>
           <div class="mb-3">
             <label class="form-label text-white small fw-bold">Senha do Certificado Digital</label>
             <input type="password" name="certificado_senha" class="form-control" placeholder="Digite a senha do certificado A1" style="background: #080d17; color: #fff; border-color: rgba(255,255,255,0.18);">
-            <small class="text-secondary">Armazenamento em sandbox criptografada da aplicação.</small>
+            <small class="text-secondary">Criptografado com chave exclusiva do tenant (PBKDF2 + Fernet AES) e persistido no banco contra reinícios de container.</small>
           </div>
         </div>
       </div>

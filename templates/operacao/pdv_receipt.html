@@ -24,9 +24,11 @@
         <span class="badge bg-warning text-dark py-2 px-3 fs-6">
           ⚠️ NFC-e em Contingência (tpEmis=9)
         </span>
+        {% if can_configure_fiscal %}
         <a class="btn btn-warning fw-bold btn-sm" href="{% url 'operacao:fiscal_configuracao' %}" target="_blank">
           <i class="bi bi-key-fill me-1"></i> Vincular Certificado A1 (.pfx)
         </a>
+        {% endif %}
       {% endif %}
     {% endif %}
     <a class="btn btn-outline-primary" href="{% url 'operacao:pdv_home' %}">

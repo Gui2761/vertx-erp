@@ -18,250 +18,268 @@ from . import configuration as preparation
 @login_required
 @never_cache
 def configuracao(request, pk=None):
+    import re
+    from django.contrib import messages
+    from django.utils import timezone
     from platform_core.access import effective_role
-    try:
-        preparation.authorize(request.user)
-    except PermissionDenied as exc:
-        return HttpResponseForbidden(str(exc))
-    except ValidationError:
-        if not request.user.is_authenticated or (effective_role(request.user) not in ('ADMIN', 'GESTOR') and not request.user.is_staff):
-            return HttpResponseForbidden('Configuração restrita ao ADMIN desta organização.')
+    from platform_core.context import tenant_context
+    from .cert_vault import remove_certificate_a1, resolve_certificate_status, store_certificate_a1
 
-    # Se uma rota de proposta for solicitada, redireciona para a configuração operacional da organização
+    role = effective_role(request.user)
+    if not request.user.is_authenticated or (role not in ('ADMIN', 'GESTOR') and not request.user.is_superuser and not request.user.is_staff):
+        return HttpResponseForbidden('Configuração fiscal restrita a Administradores e Gestores desta organização.')
+
     if pk is not None:
         return redirect('operacao:fiscal_configuracao')
 
-    # Visão Executiva Operacional do Tenant (/fiscal/configuracao/)
-    from django.contrib import messages
-    from django.utils import timezone
-    org = current_organization()
+    org = current_organization() or getattr(request, 'organization', None)
     if not org and request.user.is_authenticated:
         from platform_core.models import OrganizationMembership
-        membership = OrganizationMembership.objects.filter(user=request.user).first()
+        membership = OrganizationMembership.objects.filter(
+            user=request.user, status='ATIVO', organization__status='ATIVA'
+        ).select_related('organization').first()
         if membership:
             org = membership.organization
 
-    empresa = None
-    if org:
+    if not org:
+        return redirect('platform_core:home')
+
+    with tenant_context(org):
         empresa, _ = ConfiguracaoEmpresa.objects.get_or_create(organization=org)
-
-    filial = FilialEmpresa.objects.filter(organization=org, ativo=True).first() if org else None
-    if org and not filial:
-        filial, _ = FilialEmpresa.objects.get_or_create(
-            organization=org,
-            defaults={'nome': org.razao_social or org.nome_fantasia or 'Matriz', 'cnpj': org.cnpj or '', 'ativo': True}
-        )
-
-    nfce_params = (empresa.retencoes_informativas or {}).get('nfce', {}) if empresa else {}
-
-    # Se for POST de atualização fiscal operacional
-    if request.method == 'POST':
-        csc_id = request.POST.get('csc_id', '').strip()
-        csc_token = request.POST.get('csc_token', '').strip()
-        ambiente = request.POST.get('ambiente', 'PRODUCAO').strip()
-        serie = request.POST.get('serie', '1').strip() or '1'
-        try:
-            proximo_numero = max(1, int(request.POST.get('proximo_numero', '1')))
-        except (ValueError, TypeError):
-            proximo_numero = 1
-
-        inscricao_estadual = request.POST.get('inscricao_estadual', '').strip()
-        inscricao_municipal = request.POST.get('inscricao_municipal', '').strip()
-        crt = request.POST.get('crt', '1').strip()
-        natureza_operacao = request.POST.get('natureza_operacao', 'Venda a Consumidor Final').strip()
-
-        logradouro = request.POST.get('logradouro', '').strip()
-        numero_end = request.POST.get('numero', '').strip()
-        bairro = request.POST.get('bairro', '').strip()
-        cep = request.POST.get('cep', '').strip()
-        municipio = request.POST.get('municipio', '').strip()
-        uf = request.POST.get('uf', '').strip().upper()
-        ibge = request.POST.get('ibge', '').strip()
-
-        if org:
-            if logradouro:
-                org.endereco = f"{logradouro}, {numero_end}".strip(', ') if numero_end else logradouro
-            if municipio:
-                org.cidade = municipio
-            if uf:
-                org.uf = uf
-            org.save()
-
-        cert_file = request.FILES.get('certificado')
-        cert_password = request.POST.get('certificado_senha', '').strip()
-
-        cert_info = nfce_params.get('certificado', {})
-        if cert_file:
-            import os
-            pfx_bytes = cert_file.read()
-            valid_until = None
-            subject_cn = None
-            cert_msg = "Certificado A1 carregado com sucesso"
-            cert_dir = os.path.join(settings.BASE_DIR, 'private', 'certificates')
-            os.makedirs(cert_dir, exist_ok=True)
-            cert_path = os.path.join(cert_dir, f"cert_org_{org.pk}.pfx")
-            cert_pem_path = os.path.join(cert_dir, f"cert_org_{org.pk}.pem")
-            key_pem_path = os.path.join(cert_dir, f"key_org_{org.pk}.pem")
-            with open(cert_path, 'wb') as cf:
-                cf.write(pfx_bytes)
-
-            try:
-                from cryptography.hazmat.primitives.serialization import pkcs12, Encoding, PrivateFormat, NoEncryption
-                p12 = pkcs12.load_key_and_certificates(pfx_bytes, cert_password.encode('utf-8') if cert_password else None)
-                if p12 and p12.certificate:
-                    valid_until = p12.certificate.not_valid_after_utc.strftime('%d/%m/%Y')
-                    subject_cn = p12.certificate.subject.rfc4514_string()
-                    cert_msg = f"Certificado A1 válido até {valid_until}"
-                    with open(cert_pem_path, 'wb') as cp:
-                        cp.write(p12.certificate.public_bytes(Encoding.PEM))
-                    if p12.key:
-                        with open(key_pem_path, 'wb') as kp:
-                            kp.write(p12.key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
-            except Exception as e:
-                cert_msg = f"Certificado salvo (aviso senha: {str(e)[:40]})"
-
-            cert_info = {
-                'filename': cert_file.name,
-                'path': cert_path,
-                'cert_pem': cert_pem_path if valid_until else None,
-                'key_pem': key_pem_path if valid_until else None,
-                'valido_ate': valid_until,
-                'subject': subject_cn,
-                'status': cert_msg,
-                'atualizado_em': timezone.now().strftime('%d/%m/%Y %H:%M')
-            }
-
-        if empresa:
-            empresa.inscricao_estadual = inscricao_estadual
-            empresa.inscricao_municipal = inscricao_municipal
-            empresa.crt = crt
-            empresa.natureza_operacao = natureza_operacao
-            ret = empresa.retencoes_informativas or {}
-            cfg = {
-                'csc_id': csc_id,
-                'csc_token': csc_token,
-                'ambiente': ambiente,
-                'serie': serie,
-                'proximo_numero': proximo_numero,
-                'natureza_operacao': natureza_operacao,
-                'certificado': cert_info,
-                'endereco': {
-                    'logradouro': logradouro,
-                    'numero': numero_end,
-                    'bairro': bairro,
-                    'cep': cep,
-                    'municipio': municipio,
-                    'uf': uf,
-                    'ibge': ibge
+        filial = FilialEmpresa.objects.filter(organization=org, ativo=True).first()
+        if not filial:
+            filial, _ = FilialEmpresa.objects.get_or_create(
+                organization=org,
+                codigo='MATRIZ',
+                defaults={
+                    'nome': org.razao_social or org.nome_fantasia or 'Matriz',
+                    'cnpj': org.cnpj or '',
+                    'ativo': True,
                 },
-                'atualizado_em': timezone.now().strftime('%d/%m/%Y %H:%M')
-            }
-            ret['nfce'] = cfg
-            ret['nfce_config'] = cfg
-            empresa.retencoes_informativas = ret
-            empresa.save()
+            )
 
-        if filial:
-            if org and org.endereco:
-                filial.endereco = org.endereco
-                filial.save()
-            perfil = m.PerfilFiscalEstabelecimento.objects.filter(estabelecimento=filial).first()
-            if perfil:
-                if ibge:
-                    perfil.municipio_ibge = ibge
-                if uf:
-                    perfil.uf = uf
-                perfil.endereco_estruturado = {
-                    'logradouro': logradouro,
-                    'numero': numero_end,
-                    'bairro': bairro,
-                    'cep': cep,
-                    'municipio': municipio,
-                }
-                perfil.save()
-            elif ibge and uf:
-                m.PerfilFiscalEstabelecimento.objects.create(
-                    estabelecimento=filial,
-                    municipio_ibge=ibge,
-                    uf=uf,
-                    endereco_estruturado={
+        ret_current = empresa.retencoes_informativas if isinstance(empresa.retencoes_informativas, dict) else {}
+        nfce_params = ret_current.get('nfce') or ret_current.get('nfce_config') or {}
+
+        if request.method == 'POST':
+            acao = request.POST.get('acao', '').strip()
+            if acao == 'remover_certificado':
+                remove_certificate_a1(org, empresa)
+                messages.info(request, 'Certificado Digital A1 desvinculado com sucesso.')
+                return redirect('operacao:fiscal_configuracao')
+
+            csc_id = request.POST.get('csc_id', '').strip()
+            csc_token = request.POST.get('csc_token', '').strip()
+            ambiente = request.POST.get('ambiente', 'PRODUCAO').strip().upper()
+            if ambiente not in ('PRODUCAO', 'HOMOLOGACAO'):
+                ambiente = 'PRODUCAO'
+            serie = re.sub(r'[^A-Za-z0-9_-]', '', request.POST.get('serie', '1').strip())[:10] or '1'
+            try:
+                proximo_numero = max(1, int(request.POST.get('proximo_numero', '1')))
+            except (ValueError, TypeError):
+                proximo_numero = 1
+
+            inscricao_estadual = request.POST.get('inscricao_estadual', '').strip()[:30]
+            inscricao_municipal = request.POST.get('inscricao_municipal', '').strip()[:30]
+            crt = request.POST.get('crt', '1').strip()[:2] or '1'
+            natureza_operacao = (request.POST.get('natureza_operacao', 'Venda a Consumidor Final').strip() or 'Venda a Consumidor Final')[:150]
+
+            logradouro = request.POST.get('logradouro', '').strip()[:200]
+            numero_end = request.POST.get('numero', '').strip()[:30]
+            bairro = request.POST.get('bairro', '').strip()[:100]
+            cep = re.sub(r'\D', '', request.POST.get('cep', '').strip())[:8]
+            municipio = request.POST.get('municipio', '').strip()[:100]
+            uf = re.sub(r'[^A-Za-z]', '', request.POST.get('uf', '').strip().upper())[:2]
+            ibge = re.sub(r'\D', '', request.POST.get('ibge', '').strip())[:7]
+
+            cert_file = request.FILES.get('certificado')
+            cert_password = request.POST.get('certificado_senha', '').strip()
+
+            # 1) Se enviou novo .pfx / .p12, valida senha e persiste no Cofre Criptografado
+            if cert_file:
+                try:
+                    pfx_bytes = cert_file.read()
+                    saved_cert = store_certificate_a1(
+                        org,
+                        empresa,
+                        pfx_bytes,
+                        cert_password,
+                        filename=cert_file.name,
+                        ambiente=ambiente,
+                    )
+                    empresa.refresh_from_db()
+                    if saved_cert.get('expirado'):
+                        messages.warning(request, f"⚠️ Atenção: O certificado enviado expirou em {saved_cert.get('valido_ate')}.")
+                    else:
+                        messages.success(
+                            request,
+                            f"✅ Certificado Digital A1 ({saved_cert.get('titular')}) validado e vinculado na nuvem! Válido até {saved_cert.get('valido_ate')}."
+                        )
+                except ValidationError as exc:
+                    err_text = '; '.join(exc.messages) if hasattr(exc, 'messages') else str(exc)
+                    messages.error(request, f'❌ {err_text}')
+                    return redirect('operacao:fiscal_configuracao')
+
+            # 2) Atualiza dados cadastrais e parâmetros NFC-e preservando o certificado vinculado
+            try:
+                if logradouro or municipio or uf:
+                    if logradouro:
+                        org.endereco = (f"{logradouro}, {numero_end}".strip(', ') if numero_end else logradouro)[:255]
+                    if municipio:
+                        org.cidade = municipio[:100]
+                    if uf:
+                        org.uf = uf[:2]
+                    org.save()
+
+                empresa.inscricao_estadual = inscricao_estadual
+                empresa.inscricao_municipal = inscricao_municipal
+                empresa.crt = crt
+                empresa.natureza_operacao = natureza_operacao
+
+                ret = dict(empresa.retencoes_informativas) if isinstance(empresa.retencoes_informativas, dict) else {}
+                prev_nfce = ret.get('nfce') if isinstance(ret.get('nfce'), dict) else {}
+                existing_cert_dict = prev_nfce.get('certificado') if isinstance(prev_nfce.get('certificado'), dict) else {}
+
+                cfg = {
+                    'csc_id': csc_id,
+                    'csc_token': csc_token,
+                    'ambiente': ambiente,
+                    'serie': serie,
+                    'proximo_numero': proximo_numero,
+                    'natureza_operacao': natureza_operacao,
+                    'certificado': existing_cert_dict,
+                    'endereco': {
                         'logradouro': logradouro,
                         'numero': numero_end,
                         'bairro': bairro,
                         'cep': cep,
                         'municipio': municipio,
+                        'uf': uf,
+                        'ibge': ibge,
+                    },
+                    'atualizado_em': timezone.localtime(timezone.now()).strftime('%d/%m/%Y %H:%M'),
+                }
+                ret['nfce'] = cfg
+                ret['nfce_config'] = dict(cfg)
+                empresa.retencoes_informativas = ret
+                empresa.save()
+
+                if filial:
+                    changed_filial = False
+                    if org.endereco and filial.endereco != org.endereco:
+                        filial.endereco = org.endereco
+                        changed_filial = True
+                    if inscricao_estadual and filial.inscricao_estadual != inscricao_estadual:
+                        filial.inscricao_estadual = inscricao_estadual
+                        changed_filial = True
+                    if inscricao_municipal and filial.inscricao_municipal != inscricao_municipal:
+                        filial.inscricao_municipal = inscricao_municipal
+                        changed_filial = True
+                    if changed_filial:
+                        filial.save()
+
+                    end_publico = {
+                        'logradouro': logradouro,
+                        'numero': numero_end,
+                        'bairro': bairro,
+                        'cep': cep,
                     }
-                )
-            s_obj, _ = m.SerieFiscal.objects.get_or_create(
-                estabelecimento=filial,
-                tipo='NFCE',
-                ambiente=ambiente,
-                serie=serie,
-                defaults={'proximo_numero': proximo_numero}
-            )
-            if s_obj.proximo_numero != proximo_numero:
-                s_obj.proximo_numero = proximo_numero
-                s_obj.save()
+                    perfil = m.PerfilFiscalEstabelecimento.objects.filter(estabelecimento=filial).first()
+                    if perfil:
+                        if len(ibge) == 7:
+                            perfil.municipio_ibge = ibge
+                        if len(uf) == 2:
+                            perfil.uf = uf
+                        perfil.endereco_estruturado = end_publico
+                        perfil._service_write = True
+                        perfil.save()
+                    elif len(ibge) == 7 and len(uf) == 2:
+                        p_new = m.PerfilFiscalEstabelecimento(
+                            estabelecimento=filial,
+                            municipio_ibge=ibge,
+                            uf=uf,
+                            endereco_estruturado=end_publico,
+                        )
+                        p_new._service_write = True
+                        p_new.save()
 
-        messages.success(request, 'Configurações fiscais e Token CSC da NFC-e salvos com sucesso!')
-        return redirect('operacao:fiscal_configuracao')
+                    s_obj = m.SerieFiscal.objects.filter(
+                        estabelecimento=filial,
+                        tipo='NFCE',
+                        ambiente=ambiente,
+                        serie=serie,
+                    ).first()
+                    if s_obj is None:
+                        s_obj = m.SerieFiscal(
+                            estabelecimento=filial,
+                            tipo='NFCE',
+                            ambiente=ambiente,
+                            serie=serie,
+                            proximo_numero=proximo_numero,
+                        )
+                        s_obj._service_write = True
+                        s_obj.save()
+                    elif s_obj.proximo_numero != proximo_numero:
+                        s_obj.proximo_numero = proximo_numero
+                        s_obj._service_write = True
+                        s_obj.save()
+            except ValidationError as exc:
+                err_text = '; '.join(exc.messages) if hasattr(exc, 'messages') else str(exc)
+                messages.error(request, f'Verifique os campos fiscais informados: {err_text}')
+                return redirect('operacao:fiscal_configuracao')
 
-    # Dados consolidados para o formulário
-    csc_id = nfce_params.get('csc_id') or ''
-    csc_token = nfce_params.get('csc_token') or ''
-    ambiente = nfce_params.get('ambiente') or 'PRODUCAO'
-    serie = nfce_params.get('serie') or '1'
-    proximo_numero = nfce_params.get('proximo_numero') or 1
-    ie = empresa.inscricao_estadual if empresa and empresa.inscricao_estadual else ''
-    im = empresa.inscricao_municipal if empresa and empresa.inscricao_municipal else ''
-    crt = empresa.crt if empresa and empresa.crt else '1'
-    natureza_operacao = empresa.natureza_operacao if empresa and empresa.natureza_operacao else 'Venda a Consumidor Final'
-    
-    cert_a1 = (empresa.retencoes_informativas or {}).get('certificado_a1') if empresa else None
-    cert_info = nfce_params.get('certificado', {})
-    if cert_a1 and not cert_info.get('status'):
-        cert_info = {
-            'status': f"Certificado A1 Ativo (Válido até {cert_a1.get('valido_ate')})",
-            'subject': cert_a1.get('titular') or cert_a1.get('emissor'),
-            'filename': cert_a1.get('nome_arquivo'),
-            'valido_ate': cert_a1.get('valido_ate')
-        }
+            if not cert_file:
+                messages.success(request, '✅ Configurações fiscais e Token CSC da NFC-e salvos com sucesso!')
+            return redirect('operacao:fiscal_configuracao')
 
-    end_info = nfce_params.get('endereco', {})
-    perfil = m.PerfilFiscalEstabelecimento.objects.filter(estabelecimento=filial).first() if filial else None
-    perfil_end = getattr(perfil, 'endereco_estruturado', {}) or {} if perfil else {}
+        # Dados consolidados para o formulário (GET)
+        csc_id = nfce_params.get('csc_id') or ''
+        csc_token = nfce_params.get('csc_token') or ''
+        ambiente = nfce_params.get('ambiente') or 'PRODUCAO'
+        serie = nfce_params.get('serie') or '1'
+        proximo_numero = nfce_params.get('proximo_numero') or 1
+        ie = empresa.inscricao_estadual or ''
+        im = empresa.inscricao_municipal or ''
+        crt = empresa.crt or '1'
+        natureza_operacao = empresa.natureza_operacao or 'Venda a Consumidor Final'
 
-    logradouro = end_info.get('logradouro') or perfil_end.get('logradouro') or (org.endereco if org else '')
-    numero_end = end_info.get('numero') or perfil_end.get('numero') or ''
-    bairro = end_info.get('bairro') or perfil_end.get('bairro') or ''
-    cep = end_info.get('cep') or perfil_end.get('cep') or getattr(org, 'cep', '')
-    municipio = end_info.get('municipio') or getattr(org, 'cidade', '')
-    uf = end_info.get('uf') or (getattr(perfil, 'uf', '') if perfil else '') or getattr(org, 'uf', '')
-    ibge = end_info.get('ibge') or (getattr(perfil, 'municipio_ibge', '') if perfil else '')
+        cert_info = resolve_certificate_status(org, empresa=empresa)
 
-    return render(request, 'fiscal/nfce/configuration.html', {
-        'config': None,
-        'org': org,
-        'empresa': empresa,
-        'filial': filial,
-        'csc_id': csc_id,
-        'csc_token': csc_token,
-        'ambiente': ambiente,
-        'serie': serie,
-        'proximo_numero': proximo_numero,
-        'inscricao_estadual': ie,
-        'inscricao_municipal': im,
-        'crt': crt,
-        'natureza_operacao': natureza_operacao,
-        'cert_info': cert_info,
-        'logradouro': logradouro,
-        'numero': numero_end,
-        'bairro': bairro,
-        'cep': cep,
-        'municipio': municipio,
-        'uf': uf,
-        'ibge': ibge,
-    })
+        end_info = nfce_params.get('endereco', {}) if isinstance(nfce_params.get('endereco'), dict) else {}
+        perfil = m.PerfilFiscalEstabelecimento.objects.filter(estabelecimento=filial).first() if filial else None
+        perfil_end = (getattr(perfil, 'endereco_estruturado', {}) or {}) if perfil else {}
+
+        logradouro = end_info.get('logradouro') or perfil_end.get('logradouro') or (org.endereco or '')
+        numero_end = end_info.get('numero') or perfil_end.get('numero') or ''
+        bairro = end_info.get('bairro') or perfil_end.get('bairro') or ''
+        cep = end_info.get('cep') or perfil_end.get('cep') or ''
+        municipio = end_info.get('municipio') or (org.cidade or '')
+        uf = end_info.get('uf') or (getattr(perfil, 'uf', '') if perfil else '') or (org.uf or '')
+        ibge = end_info.get('ibge') or (getattr(perfil, 'municipio_ibge', '') if perfil else '')
+
+        return render(request, 'fiscal/nfce/configuration.html', {
+            'config': None,
+            'org': org,
+            'empresa': empresa,
+            'filial': filial,
+            'csc_id': csc_id,
+            'csc_token': csc_token,
+            'ambiente': ambiente,
+            'serie': serie,
+            'proximo_numero': proximo_numero,
+            'inscricao_estadual': ie,
+            'inscricao_municipal': im,
+            'crt': crt,
+            'natureza_operacao': natureza_operacao,
+            'cert_info': cert_info,
+            'logradouro': logradouro,
+            'numero': numero_end,
+            'bairro': bairro,
+            'cep': cep,
+            'municipio': municipio,
+            'uf': uf,
+            'ibge': ibge,
+        })
 
 
 @login_required
