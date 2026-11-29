@@ -11,6 +11,7 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
+from platform_core.access import effective_role
 from platform_core.context import current_organization
 from platform_core.modules import require_capability, has_capability
 from gestao import models as g, services as gs
