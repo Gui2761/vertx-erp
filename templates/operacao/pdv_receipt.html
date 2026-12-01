@@ -473,9 +473,9 @@
 @media print {
   @page {
     size: 80mm auto;
-    margin: 2mm 2mm !important;
+    margin: 0mm !important;
   }
-  body, html {
+  body, html, .vx-seller, .vx-technician {
     margin: 0 !important;
     padding: 0 !important;
     width: 100% !important;
@@ -483,6 +483,7 @@
     min-height: 0 !important;
     overflow: visible !important;
     background: #ffffff !important;
+    background-color: #ffffff !important;
     color: #000000 !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
@@ -496,6 +497,7 @@
     height: auto !important;
     overflow: visible !important;
     display: block !important;
+    background: #ffffff !important;
   }
   .vx-no-print, .vx-breadcrumb, .sv-connection, .vx-connection, .sv-bottom, .vx-bottom, header:not(.receipt-header), nav, footer:not(.receipt-footer), .navbar, .vx-nav, .vx-skip {
     display: none !important;
@@ -512,23 +514,24 @@
   .thermal-receipt {
     box-shadow: none !important;
     border-radius: 0 !important;
-    margin: 0 auto !important;
+    margin: 0 !important;
     padding: 2mm 1mm !important;
     box-sizing: border-box !important;
     page-break-inside: avoid;
     break-inside: avoid;
+    background: #ffffff !important;
   }
   .thermal-receipt * {
     color: #000000 !important;
     font-weight: 700 !important;
   }
   .thermal-receipt.width-80mm {
-    width: 72mm !important;
-    max-width: 72mm !important;
+    width: 68mm !important;
+    max-width: 68mm !important;
   }
   .thermal-receipt.width-58mm {
-    width: 50mm !important;
-    max-width: 50mm !important;
+    width: 46mm !important;
+    max-width: 46mm !important;
   }
   .receipt-qr {
     filter: contrast(400%) grayscale(100%) !important;

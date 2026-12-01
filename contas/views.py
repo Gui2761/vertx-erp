@@ -310,3 +310,98 @@ class TecnicoUpdateView(LoginRequiredMixin, PerfilRequeridoMixin, generic.Update
         response = super().form_valid(form)
         record_write(self.request, self.object, previous)
         return response
+
+
+class PasswordResetRequestView(auth_views.PasswordResetView):
+    template_name = "registration/password_reset_form.html"
+    email_template_name = "registration/password_reset_email.txt"
+    subject_template_name = "registration/password_reset_subject.txt"
+    success_url = reverse_lazy("contas:password_reset_done")
+
+    def form_valid(self, form):
+        import smtplib
+        from email.header import Header
+        from email.mime.text import MIMEText
+        from email.utils import formataddr
+        from django.conf import settings
+        from django.contrib.auth.tokens import default_token_generator
+        from django.template.loader import render_to_string
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        email = (form.cleaned_data.get("email") or "").strip()
+        users = list(Usuario.objects.filter(email__iexact=email, is_active=True)[:5])
+        if not users:
+            # Não revela existência ou ausência do e-mail (proteção contra enumeração)
+            return redirect(self.success_url)
+
+        protocol = "https" if self.request.is_secure() else "http"
+        domain = self.request.get_host()
+
+        for u in users:
+            if not u.has_usable_password():
+                continue
+            uid = urlsafe_base64_encode(force_bytes(u.pk))
+            token = default_token_generator.make_token(u)
+            ctx = {
+                "email": u.email,
+                "domain": domain,
+                "site_name": "VERTYX ERP",
+                "uid": uid,
+                "user": u,
+                "token": token,
+                "protocol": protocol,
+            }
+            subject = "VERTYX ERP · Redefinição de Senha"
+            body = render_to_string(self.email_template_name, ctx)
+
+            sent = False
+            # 1. Tenta usar SMTP configurado na organização do usuário (se houver)
+            try:
+                from operacao.models import ConfiguracaoNotificacaoEmail
+                from platform_core.context import tenant_context
+                m_ship = u.memberships.filter(status="ATIVO", organization__status="ATIVA").select_related("organization").first()
+                if m_ship and m_ship.organization:
+                    with tenant_context(m_ship.organization):
+                        cfg = ConfiguracaoNotificacaoEmail.objects.filter(organization=m_ship.organization).first()
+                        if cfg and cfg.servidor_smtp and cfg.usuario_smtp and cfg.senha_smtp and cfg.servidor_smtp not in ("smtp.local", "localhost"):
+                            msg = MIMEText(body, "plain", "utf-8")
+                            msg["Subject"] = Header(subject, "utf-8")
+                            msg["From"] = formataddr((str(Header(cfg.nome_remetente or "VERTYX ERP", "utf-8")), cfg.email_remetente))
+                            msg["To"] = u.email
+                            if cfg.usar_ssl:
+                                srv = smtplib.SMTP_SSL(cfg.servidor_smtp, cfg.porta_smtp, timeout=8)
+                            else:
+                                srv = smtplib.SMTP(cfg.servidor_smtp, cfg.porta_smtp, timeout=8)
+                                if cfg.usar_tls:
+                                    srv.starttls()
+                            srv.login(cfg.usuario_smtp, cfg.senha_smtp)
+                            srv.sendmail(cfg.email_remetente, [u.email], msg.as_string())
+                            srv.quit()
+                            sent = True
+            except Exception:
+                sent = False
+
+            # 2. Fallback para EMAIL_HOST do Django (se configurado no ambiente)
+            if not sent and getattr(settings, "EMAIL_HOST", ""):
+                try:
+                    from django.core.mail import send_mail
+                    send_mail(subject, body, getattr(settings, "DEFAULT_FROM_EMAIL", "noreply@vertyxerp.com.br"), [u.email], fail_silently=False)
+                except Exception:
+                    pass
+
+        return redirect(self.success_url)
+
+
+class PasswordResetDoneView(auth_views.PasswordResetDoneView):
+    template_name = "registration/password_reset_done.html"
+
+
+class PasswordResetConfirmCustomView(auth_views.PasswordResetConfirmView):
+    template_name = "registration/password_reset_confirm.html"
+    success_url = reverse_lazy("contas:password_reset_complete")
+
+
+class PasswordResetCompleteCustomView(auth_views.PasswordResetCompleteView):
+    template_name = "registration/password_reset_complete.html"
+

@@ -15,20 +15,33 @@ class EmailOrUsernameAuthenticationForm(AuthenticationForm):
     )
 
     def clean(self):
-        submitted = self.cleaned_data.get('username')
+        from django.contrib.auth import authenticate
+        submitted = (self.cleaned_data.get('username') or '').strip()
+        password = self.cleaned_data.get('password')
         if submitted and '@' in submitted:
             User = get_user_model()
             identity_field = User.USERNAME_FIELD
             matches = list(
-                User._default_manager.filter(email__iexact=submitted)
-                .values_list(identity_field, flat=True)[:2]
+                User._default_manager.filter(email__iexact=submitted, is_active=True)
+                .values_list(identity_field, flat=True)
             )
             if len(matches) == 1:
                 self.cleaned_data['username'] = matches[0]
             elif len(matches) > 1:
-                # Never choose arbitrarily when duplicate email addresses exist.
-                self.add_error('username', self.get_invalid_login_error())
-                return self.cleaned_data
+                # Se houver mais de um usuário com o mesmo e-mail, verifica qual conta corresponde à senha informada
+                authenticated_usernames = []
+                if password:
+                    for cand in matches[:5]:
+                        if authenticate(self.request, username=cand, password=password) is not None:
+                            authenticated_usernames.append(cand)
+                if len(authenticated_usernames) == 1:
+                    self.cleaned_data['username'] = authenticated_usernames[0]
+                else:
+                    raise forms.ValidationError(
+                        'Este e-mail está vinculado a mais de um usuário neste sistema. '
+                        'Entre usando seu Nome de Usuário exato (ex.: lojatecnolmed ou VENDEDOR) ou clique em "Esqueci minha senha".',
+                        code='duplicate_email',
+                    )
         return super().clean()
 
 
