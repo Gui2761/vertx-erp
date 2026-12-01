@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load l10n %}
 {% block title %}Produtos &amp; Preço de Venda · Market &amp; Pricing{% endblock %}
 
 {% block content %}
@@ -7,19 +8,27 @@
 
   <div class="card shadow-sm border-0 p-3 mb-4">
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
-      <form method="get" class="d-flex gap-2">
-        <input type="text" name="q" class="form-control form-control-sm" placeholder="Buscar por produto, marca, SKU..." value="{{ busca }}">
+      <form method="get" class="d-flex gap-2 flex-wrap">
+        <input type="text" name="q" class="form-control form-control-sm" style="min-width: 240px;" placeholder="Buscar por produto, marca, SKU (com ou sem acento)..." value="{{ busca }}">
         <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-search me-1"></i>Buscar</button>
         {% if busca %}
         <a href="{% url 'operacao:pricing_produtos' %}" class="btn btn-sm btn-outline-secondary">Limpar</a>
         {% endif %}
       </form>
       {% if pode_escrever %}
-      <div class="d-flex gap-2">
-        <button class="btn btn-sm btn-success" data-bs-toggle="modal" data-bs-target="#modal-novo-produto">
+      <div class="d-flex gap-2 flex-wrap">
+        <form method="post" action="{% url 'operacao:pricing_produtos' %}" class="d-inline" onsubmit="return confirm('Importar os {{ total_estoque_disponivel }} produto(s) ativos do Estoque para a planilha de precificação? Itens já precificados não serão duplicados e o preço de venda será mantido apenas como referência comercial.');">
+          {% csrf_token %}
+          <input type="hidden" name="acao" value="importar_estoque">
+          <input type="hidden" name="return_q" value="{{ busca }}">
+          <button type="submit" class="btn btn-sm btn-outline-primary fw-semibold">
+            <i class="bi bi-box-arrow-in-down me-1"></i>Importar Produtos do Estoque ({{ total_estoque_disponivel }})
+          </button>
+        </form>
+        <button type="button" class="btn btn-sm btn-success" data-bs-toggle="modal" data-bs-target="#modal-novo-produto">
           <i class="bi bi-plus-lg me-1"></i>Novo Cálculo de Preço
         </button>
-        <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#modal-nova-pesquisa">
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#modal-nova-pesquisa">
           <i class="bi bi-tag me-1"></i>Registrar Concorrente
         </button>
       </div>
@@ -29,7 +38,10 @@
 
   <!-- Tabela de Produtos Precificados -->
   <div class="card shadow-sm border-0 p-3 mb-4">
-    <h2 class="h5 mb-3 fw-bold"><i class="bi bi-table me-2 text-primary"></i>Planilha Dinâmica de Formação de Preço (Produtos)</h2>
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+      <h2 class="h5 mb-0 fw-bold"><i class="bi bi-table me-2 text-primary"></i>Planilha Dinâmica de Formação de Preço (Produtos)</h2>
+      <span class="badge bg-primary-subtle text-primary border border-primary-subtle">{{ total_precificados }} item(ns) precificado(s)</span>
+    </div>
     <div class="table-responsive">
       <table class="table table-hover align-middle mb-0">
         <thead class="table-light">
@@ -55,14 +67,19 @@
                 {% if p.modelo %} · Mod: {{ p.modelo }}{% endif %}
                 {% if p.sku_referencia %} · SKU: {{ p.sku_referencia }}{% endif %}
               </div>
+              {% if p.peca %}
+              <div class="small text-info mt-1">
+                <i class="bi bi-tag me-1"></i>Venda Estoque (Ref.): <strong>R$ {{ p.peca.preco_venda|floatformat:2 }}</strong> · Saldo: {{ p.peca.quantidade_atual|floatformat:0 }} {{ p.peca.unidade_medida }}
+              </div>
+              {% endif %}
             </td>
             <td>
               <div class="fw-semibold">R$ {{ p.custo_base|floatformat:2 }}</div>
               <div class="small text-muted">(Aq: R$ {{ p.custo_aquisicao|floatformat:2 }} + Fr: R$ {{ p.custo_frete_seguro|floatformat:2 }})</div>
             </td>
-            <td>{{ p.percentual_despesas_fixas }}%</td>
-            <td>{{ p.percentual_tributos }}%</td>
-            <td class="fw-bold text-success">{{ p.percentual_margem_desejada }}%</td>
+            <td>{{ p.percentual_despesas_fixas|floatformat:2 }}%</td>
+            <td>{{ p.percentual_tributos|floatformat:2 }}%</td>
+            <td class="fw-bold text-success">{{ p.percentual_margem_desejada|floatformat:2 }}%</td>
             <td>
               <span class="badge text-bg-light border text-dark fw-bold">R$ {{ p.preco_equilibrio|floatformat:2 }}</span>
             </td>
@@ -79,86 +96,131 @@
               <div class="small">
                 Margem no concorrente:
                 <span class="{% if pesq.margem_cenario < 0 %}text-danger fw-bold{% else %}text-success{% endif %}">
-                  {{ pesq.margem_cenario }}%
+                  {{ pesq.margem_cenario|floatformat:2 }}%
                 </span>
               </div>
               {% else %}
-              <span class="text-muted small">Sem coleta regional</span>
+              <div class="d-flex flex-column gap-1 align-items-start">
+                <span class="text-muted small">Sem coleta regional</span>
+                {% if pode_escrever %}
+                <form method="post" action="{% url 'operacao:pricing_produtos' %}" class="d-inline">
+                  {% csrf_token %}
+                  <input type="hidden" name="acao" value="coletar_mercado_regional">
+                  <input type="hidden" name="produto_id" value="{{ p.pk|unlocalize }}">
+                  <input type="hidden" name="return_q" value="{{ busca }}">
+                  <input type="hidden" name="return_page" value="{{ page_obj.number|unlocalize }}">
+                  <button type="submit" class="btn btn-xs btn-outline-info py-0 px-2" style="font-size: 0.72rem;" title="Buscar atas PNCP, últimas compras e referência comercial">
+                    <i class="bi bi-radar me-1"></i>Coletar Mercado
+                  </button>
+                </form>
+                {% endif %}
+              </div>
               {% endif %}
               {% endwith %}
             </td>
             {% if pode_escrever %}
             <td class="text-end">
-              <button class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#modal-editar-prod-{{ p.pk }}">
+              <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#modal-editar-prod-{{ p.pk|unlocalize }}" title="Editar custos e margens">
                 <i class="bi bi-pencil"></i>
               </button>
             </td>
             {% endif %}
           </tr>
-
-          {% if pode_escrever %}
-          <!-- Modal Editar Produto -->
-          <div class="modal fade" id="modal-editar-prod-{{ p.pk }}" tabindex="-1">
-            <div class="modal-dialog modal-lg">
-              <form method="post" class="modal-content">
-                {% csrf_token %}
-                <input type="hidden" name="acao" value="salvar_produto">
-                <input type="hidden" name="produto_id" value="{{ p.pk }}">
-                <div class="modal-header">
-                  <h5 class="modal-title">Editar Precificação: {{ p.nome_produto }}</h5>
-                  <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
-                <div class="modal-body row g-3">
-                  <div class="col-md-8">
-                    <label class="form-label small">Nome / Descrição do Produto</label>
-                    <input type="text" name="nome_produto" class="form-control" value="{{ p.nome_produto }}" required>
-                  </div>
-                  <div class="col-md-4">
-                    <label class="form-label small">SKU / Referência</label>
-                    <input type="text" name="sku_referencia" class="form-control" value="{{ p.sku_referencia }}">
-                  </div>
-                  <div class="col-md-6">
-                    <label class="form-label small">Custo de Aquisição (R$)</label>
-                    <input type="text" name="custo_aquisicao" class="form-control" value="{{ p.custo_aquisicao }}" required>
-                  </div>
-                  <div class="col-md-6">
-                    <label class="form-label small">Frete &amp; Seguro na Compra (R$)</label>
-                    <input type="text" name="custo_frete_seguro" class="form-control" value="{{ p.custo_frete_seguro }}" required>
-                  </div>
-                  <div class="col-md-3">
-                    <label class="form-label small">Despesas Fixas (%)</label>
-                    <input type="text" name="percentual_despesas_fixas" class="form-control" value="{{ p.percentual_despesas_fixas }}" required>
-                  </div>
-                  <div class="col-md-3">
-                    <label class="form-label small">Tributos sobre Venda (%)</label>
-                    <input type="text" name="percentual_tributos" class="form-control" value="{{ p.percentual_tributos }}" required>
-                  </div>
-                  <div class="col-md-3">
-                    <label class="form-label small">Taxas Variáveis (%)</label>
-                    <input type="text" name="percentual_outras_variaveis" class="form-control" value="{{ p.percentual_outras_variaveis }}">
-                  </div>
-                  <div class="col-md-3">
-                    <label class="form-label small text-success fw-bold">Margem Desejada (%)</label>
-                    <input type="text" name="percentual_margem_desejada" class="form-control border-success" value="{{ p.percentual_margem_desejada }}" required>
-                  </div>
-                </div>
-                <div class="modal-footer">
-                  <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-                  <button type="submit" class="btn btn-sm btn-primary">Salvar Precificação</button>
-                </div>
-              </form>
-            </div>
-          </div>
-          {% endif %}
           {% empty %}
           <tr>
-            <td colspan="9" class="text-center py-4 text-secondary">Nenhum produto cadastrado na calculadora.</td>
+            <td colspan="9" class="text-center py-4 text-secondary">Nenhum produto cadastrado na calculadora. Use o botão <strong>"Importar Produtos do Estoque"</strong> acima para carregar seu catálogo.</td>
           </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
+
+    {% if page_obj.has_other_pages %}
+    <nav class="mt-3 d-flex justify-content-between align-items-center flex-wrap gap-2" aria-label="Paginação de produtos">
+      <div class="small text-muted">
+        Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }} ({{ total_precificados }} produtos)
+      </div>
+      <ul class="pagination pagination-sm mb-0">
+        {% if page_obj.has_previous %}
+        <li class="page-item"><a class="page-link" href="?page={{ page_obj.previous_page_number|unlocalize }}{% if busca %}&q={{ busca|urlencode }}{% endif %}">Anterior</a></li>
+        {% endif %}
+        <li class="page-item active"><span class="page-link">{{ page_obj.number }}</span></li>
+        {% if page_obj.has_next %}
+        <li class="page-item"><a class="page-link" href="?page={{ page_obj.next_page_number|unlocalize }}{% if busca %}&q={{ busca|urlencode }}{% endif %}">Próxima</a></li>
+        {% endif %}
+      </ul>
+    </nav>
+    {% endif %}
   </div>
+
+  {% if pode_escrever %}
+  <!-- Modais de Edição de Produto (fora da <table> para HTML válido e submissão garantida) -->
+  {% for p in produtos %}
+  <div class="modal fade" id="modal-editar-prod-{{ p.pk|unlocalize }}" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+      <form method="post" action="{% url 'operacao:pricing_produtos' %}" class="modal-content">
+        {% csrf_token %}
+        <input type="hidden" name="acao" value="salvar_produto">
+        <input type="hidden" name="produto_id" value="{{ p.pk|unlocalize }}">
+        <input type="hidden" name="return_q" value="{{ busca }}">
+        <input type="hidden" name="return_page" value="{{ page_obj.number|unlocalize }}">
+        <div class="modal-header">
+          <h5 class="modal-title">Editar Precificação: {{ p.nome_produto }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+        </div>
+        <div class="modal-body row g-3">
+          <div class="col-md-8">
+            <label class="form-label small fw-semibold">Nome / Descrição do Produto</label>
+            <input type="text" name="nome_produto" class="form-control" value="{{ p.nome_produto }}" required>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small fw-semibold">SKU / Referência</label>
+            <input type="text" name="sku_referencia" class="form-control" value="{{ p.sku_referencia }}">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold">Custo de Aquisição (R$)</label>
+            <input type="text" name="custo_aquisicao" class="form-control fw-bold" value="{{ p.custo_aquisicao|floatformat:2 }}" required>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small fw-semibold">Frete &amp; Seguro na Compra (R$)</label>
+            <input type="text" name="custo_frete_seguro" class="form-control" value="{{ p.custo_frete_seguro|floatformat:2 }}" required>
+          </div>
+          <div class="col-md-3">
+            <label class="form-label small fw-semibold">Despesas Fixas (%)</label>
+            <input type="text" name="percentual_despesas_fixas" class="form-control" value="{{ p.percentual_despesas_fixas|floatformat:2 }}" required>
+          </div>
+          <div class="col-md-3">
+            <label class="form-label small fw-semibold">Tributos sobre Venda (%)</label>
+            <input type="text" name="percentual_tributos" class="form-control" value="{{ p.percentual_tributos|floatformat:2 }}" required>
+          </div>
+          <div class="col-md-3">
+            <label class="form-label small fw-semibold">Taxas Variáveis (%)</label>
+            <input type="text" name="percentual_outras_variaveis" class="form-control" value="{{ p.percentual_outras_variaveis|floatformat:2 }}">
+          </div>
+          <div class="col-md-3">
+            <label class="form-label small text-success fw-bold">Margem Desejada (%)</label>
+            <input type="text" name="percentual_margem_desejada" class="form-control border-success fw-bold" value="{{ p.percentual_margem_desejada|floatformat:2 }}" required>
+          </div>
+          {% if p.peca %}
+          <div class="col-12">
+            <div class="form-check p-2 rounded border bg-body-tertiary">
+              <input class="form-check-input ms-1 me-2" type="checkbox" name="aplicar_preco_alvo_estoque" value="1" id="apply-target-{{ p.pk|unlocalize }}">
+              <label class="form-check-label small" for="apply-target-{{ p.pk|unlocalize }}">
+                Aplicar também o novo <strong>Preço-Alvo calculado</strong> como Preço de Venda no Estoque/PDV (atualmente R$ {{ p.peca.preco_venda|floatformat:2 }})
+              </label>
+            </div>
+          </div>
+          {% endif %}
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+          <button type="submit" class="btn btn-sm btn-primary fw-semibold"><i class="bi bi-check2-circle me-1"></i>Salvar Precificação</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endfor %}
+  {% endif %}
 
   <!-- Modal Novo Produto -->
   {% if pode_escrever %}
@@ -229,7 +291,7 @@
             <select name="produto_calculo_id" class="form-select">
               <option value="">Item Avulso / Não Vinculado</option>
               {% for p in produtos %}
-              <option value="{{ p.pk }}">{{ p.nome_produto }}</option>
+              <option value="{{ p.pk|unlocalize }}">{{ p.nome_produto }}</option>
               {% endfor %}
             </select>
           </div>

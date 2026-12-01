@@ -497,12 +497,8 @@ def initial_balance(request):
     )
     
     if q:
-        parts_qs = parts_qs.filter(
-            Q(sku__icontains=q) |
-            Q(descricao__icontains=q) |
-            Q(codigo_barras__icontains=q) |
-            Q(gtin__icontains=q)
-        )
+        from .search_utils import filter_unaccent
+        parts_qs = filter_unaccent(parts_qs, q, ('sku', 'descricao', 'marca', 'referencia'), ('codigo_barras', 'gtin'))
     
     if situacao == 'ZERADOS':
         parts_qs = parts_qs.filter(quantidade_atual__lte=0)
@@ -719,9 +715,8 @@ def barcode_labels(request):
     if peca_id:
         parts_qs = parts_qs.filter(pk=peca_id)
     if q:
-        parts_qs = parts_qs.filter(
-            Q(sku__icontains=q) | Q(descricao__icontains=q) | Q(codigo_barras__icontains=q) | Q(gtin__icontains=q)
-        )
+        from .search_utils import filter_unaccent
+        parts_qs = filter_unaccent(parts_qs, q, ('sku', 'descricao', 'marca', 'referencia'), ('codigo_barras', 'gtin'))
     if categoria_id:
         parts_qs = parts_qs.filter(categoria_id=categoria_id)
         

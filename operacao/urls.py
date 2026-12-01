@@ -107,6 +107,7 @@ urlpatterns = [
     path('pdv/vendas/<uuid:public_id>/autocomplete/',pdv.autocomplete,name='pdv_sale_autocomplete'),
     path('pdv/vendas/<uuid:public_id>/produtos/',pdv.products,name='pdv_products'),
     path('pdv/vendas/<uuid:public_id>/comprovante/',pdv.sale,{'receipt':True},name='pdv_receipt'),
+    path('pdv/vendas/<uuid:public_id>/comprovante/pdf/',pdv.receipt_pdf,name='pdv_receipt_pdf'),
     path('pesquisa/', views.pesquisa, name='pesquisa'),
     path('estoque/necessidades/', views.necessidades, name='necessidades'),
     path('estoque/painel/',stock_views.dashboard,name='stock_dashboard'),

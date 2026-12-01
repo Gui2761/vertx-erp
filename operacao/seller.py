@@ -178,7 +178,13 @@ def sale_context(request,sale,session):
     query=request.GET.get('q','').strip()[:100]
     parts=g.Peca.objects.filter(ativo=True)
     if query:
-        parts=parts.filter(Q(descricao__icontains=query)|Q(sku__icontains=query)|Q(referencia__icontains=query)|Q(gtin__icontains=query)|Q(codigo_barras__icontains=query)|Q(codigos_alternativos__codigo__icontains=query)).distinct()
+        from .search_utils import filter_unaccent
+        parts = filter_unaccent(
+            parts,
+            query,
+            ('descricao', 'sku', 'referencia', 'marca'),
+            ('gtin', 'codigo_barras', 'codigos_alternativos__codigo'),
+        ).distinct()
     else:
         parts=parts.none()
     products=[{'part':part,'available':s.availability(part,sale.deposito,sale),'price':part.preco_venda*part.fator_venda} for part in parts[:20]]

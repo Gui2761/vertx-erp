@@ -1,6 +1,10 @@
 """Serviços transacionais e inteligência do VERTYX Market & Pricing."""
 from __future__ import annotations
 
+import json
+import re
+import urllib.parse
+import urllib.request
 from decimal import Decimal, InvalidOperation
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -22,15 +26,27 @@ from platform_core.context import current_organization
 ZERO = Decimal('0.00')
 
 
+def parse_int_id(val) -> int | None:
+    if val is None or val == '':
+        return None
+    digits = re.sub(r'\D', '', str(val).strip())
+    return int(digits) if digits else None
+
+
 def parse_dec(val, default='0.00') -> Decimal:
     if val is None or val == '':
         return Decimal(default)
     if isinstance(val, (int, float, Decimal)):
         return Decimal(str(val))
-    s = str(val).strip()
+    s = str(val).strip().replace('R$', '').replace(' ', '')
+    if not s:
+        return Decimal(default)
     if ',' in s:
-        # Formato brasileiro com vírgula decimal: "1.250,50" -> "1250.50"
+        # Formato brasileiro com vírgula decimal: "1.250,50" -> "1250.50" ou "0,80" -> "0.80"
         s = s.replace('.', '').replace(',', '.')
+    elif re.fullmatch(r'[1-9]\d{0,2}(?:\.\d{3})+', s):
+        # Milhar brasileiro digitado sem centavos: "3.800" -> "3800", "9.050" -> "9050"
+        s = s.replace('.', '')
     try:
         return Decimal(s)
     except InvalidOperation:
@@ -166,19 +182,24 @@ def registrar_log_pricing(user, tipo: str, descricao: str, detalhes: dict | None
 
 
 def salvar_calculo_produto(user, data: dict, instance_id: int | None = None) -> CalculadoraPrecoProduto:
+    from gestao.services import write as gs_write
+
     org = current_organization()
-    calc = CalculadoraPrecoProduto.objects.filter(organization=org, pk=instance_id).first() if instance_id else None
+    clean_id = parse_int_id(instance_id) if instance_id is not None else parse_int_id(data.get('produto_id'))
+    calc = CalculadoraPrecoProduto.objects.filter(organization=org, pk=clean_id).first() if clean_id else None
     if not calc:
         calc = CalculadoraPrecoProduto(organization=org)
 
     calc.nome_produto = (data.get('nome_produto') or '').strip()
     calc.sku_referencia = (data.get('sku_referencia') or '').strip()
-    calc.marca = (data.get('marca') or '').strip()
-    calc.modelo = (data.get('modelo') or '').strip()
+    calc.marca = (data.get('marca') or calc.marca or '').strip()
+    calc.modelo = (data.get('modelo') or calc.modelo or '').strip()
 
-    peca_id = data.get('peca_id')
+    peca_id = parse_int_id(data.get('peca_id'))
     if peca_id:
         calc.peca = Peca.objects.filter(organization=org, pk=peca_id).first()
+    elif not calc.peca_id and calc.sku_referencia:
+        calc.peca = Peca.objects.filter(organization=org, sku__iexact=calc.sku_referencia).first()
 
     calc.custo_aquisicao = parse_dec(data.get('custo_aquisicao'))
     calc.custo_frete_seguro = parse_dec(data.get('custo_frete_seguro'))
@@ -186,10 +207,25 @@ def salvar_calculo_produto(user, data: dict, instance_id: int | None = None) -> 
     calc.percentual_tributos = parse_dec(data.get('percentual_tributos'), '8.00')
     calc.percentual_outras_variaveis = parse_dec(data.get('percentual_outras_variaveis'), '0.00')
     calc.percentual_margem_desejada = parse_dec(data.get('percentual_margem_desejada'), '15.00')
-    calc.observacoes = (data.get('observacoes') or '').strip()
+    if 'observacoes' in data:
+        calc.observacoes = (data.get('observacoes') or '').strip()
 
     calc.full_clean()
     calc.save()
+
+    # Sincroniza custo de aquisição (e opcionalmente preço-alvo) no Estoque sem confundir preço de venda com custo
+    if calc.peca_id and calc.peca:
+        peca_changed = False
+        if str(data.get('sincronizar_custo_estoque', '1')) == '1' and calc.custo_aquisicao > ZERO:
+            if calc.peca.custo_aquisicao != calc.custo_aquisicao:
+                calc.peca.custo_aquisicao = calc.custo_aquisicao
+                peca_changed = True
+        if str(data.get('aplicar_preco_alvo_estoque', '0')) == '1' and calc.preco_alvo > ZERO:
+            if calc.peca.preco_venda != calc.preco_alvo:
+                calc.peca.preco_venda = calc.preco_alvo
+                peca_changed = True
+        if peca_changed:
+            gs_write(calc.peca)
 
     registrar_log_pricing(
         user,
@@ -344,3 +380,232 @@ def resumo_kpis_pricing() -> dict:
         'simulacoes_em_alerta_piso': simulacoes_abaixo_piso,
         'total_pesquisas_concorrentes': total_pesquisas,
     }
+
+
+@transaction.atomic
+def importar_produtos_do_estoque(user, atualizar_custos_existentes: bool = False) -> dict:
+    """Importa todos os produtos ativos do Estoque para a planilha de precificação sem duplicar.
+
+    Regra estrita de negócio:
+    - `custo_aquisicao` vem EXCLUSIVAMENTE de `peca.custo_aquisicao` (nunca transforma `preco_venda` em custo!).
+    - `peca.preco_venda` é mantido apenas como referência comercial via vínculo `calc.peca`.
+    - Produtos já precificados (mesmo `peca_id`, `sku` ou descrição exata) não são duplicados.
+    """
+    from operacao.search_utils import normalize_search_text
+
+    org = current_organization()
+    if not org:
+        raise ValidationError('Selecione uma organização ativa para importar o estoque.')
+
+    pecas = list(Peca.objects.filter(organization=org, ativo=True).order_by('descricao'))
+    existentes = list(CalculadoraPrecoProduto.objects.filter(organization=org).select_related('peca'))
+
+    by_peca_id = {c.peca_id: c for c in existentes if c.peca_id}
+    by_sku = {c.sku_referencia.strip().upper(): c for c in existentes if c.sku_referencia and c.sku_referencia.strip()}
+    by_norm_name = {normalize_search_text(c.nome_produto): c for c in existentes if c.nome_produto}
+
+    importados = 0
+    vinculados = 0
+    ignorados = 0
+
+    for p in pecas:
+        sku_clean = (p.sku or '').strip()
+        sku_key = sku_clean.upper()
+        name_key = normalize_search_text(p.descricao)
+
+        match = (
+            by_peca_id.get(p.pk)
+            or (by_sku.get(sku_key) if sku_key else None)
+            or (by_norm_name.get(name_key) if name_key else None)
+        )
+
+        # Regra estrita: custo de aquisição vem apenas do custo do estoque, jamais do preço de venda!
+        custo_estoque = p.custo_aquisicao if p.custo_aquisicao is not None and p.custo_aquisicao >= ZERO else ZERO
+        unid = p.unidade_venda or p.unidade_medida or 'UN'
+
+        if match is not None:
+            changed = False
+            if match.peca_id != p.pk:
+                match.peca = p
+                changed = True
+            if not match.sku_referencia and sku_clean:
+                match.sku_referencia = sku_clean[:80]
+                changed = True
+            if atualizar_custos_existentes and custo_estoque > ZERO and match.custo_aquisicao != custo_estoque:
+                match.custo_aquisicao = custo_estoque
+                changed = True
+            if changed:
+                match.full_clean()
+                match.save()
+                vinculados += 1
+            else:
+                ignorados += 1
+            continue
+
+        novo = CalculadoraPrecoProduto(
+            organization=org,
+            peca=p,
+            nome_produto=(p.descricao or sku_clean or 'Produto sem descrição')[:200],
+            sku_referencia=sku_clean[:80],
+            marca=(p.marca or p.fabricante or '')[:100],
+            modelo=(p.referencia or '')[:100],
+            custo_aquisicao=custo_estoque,
+            custo_frete_seguro=ZERO,
+            percentual_despesas_fixas=Decimal('15.00'),
+            percentual_tributos=Decimal('8.00'),
+            percentual_outras_variaveis=Decimal('0.00'),
+            percentual_margem_desejada=Decimal('15.00'),
+            observacoes=f'Importado do Estoque · Unid: {unid} · Ref. Comercial Venda: R$ {(p.preco_venda or ZERO):.2f}',
+        )
+        novo.full_clean()
+        novo.save()
+        by_peca_id[p.pk] = novo
+        if sku_key:
+            by_sku[sku_key] = novo
+        if name_key:
+            by_norm_name[name_key] = novo
+        importados += 1
+
+    registrar_log_pricing(
+        user,
+        'PRODUTO_PRECIFICADO',
+        f'Importação do Estoque concluída: {importados} novos produtos importados, {vinculados} vinculados, {ignorados} já precificados.',
+        {
+            'importados': importados,
+            'vinculados': vinculados,
+            'ignorados': ignorados,
+            'total_estoque': len(pecas),
+        },
+    )
+    return {
+        'importados': importados,
+        'vinculados': vinculados,
+        'ignorados': ignorados,
+        'total_estoque': len(pecas),
+    }
+
+
+def coletar_referencias_regionais_produto(user, produto_id: int) -> dict:
+    """Consulta referências públicas regionais (PNCP / Compras.gov.br / DF-e SEFAZ) para o produto."""
+    from operacao.search_utils import normalize_search_text
+    from platform_core.security_services import validate_safe_public_url
+
+    org = current_organization()
+    clean_id = parse_int_id(produto_id)
+    calc = CalculadoraPrecoProduto.objects.filter(organization=org, pk=clean_id).select_related('peca').first()
+    if not calc:
+        raise ValidationError('Produto não localizado na planilha de precificação.')
+
+    termo_norm = normalize_search_text(calc.nome_produto)
+    palavras = [w for w in termo_norm.split() if len(w) >= 3][:3]
+    termo_busca = ' '.join(palavras) or calc.nome_produto[:40]
+    coletados = []
+
+    # 1. Tenta consultar API Pública Oficial de Atas do PNCP (Governo Federal - SE/AL/Nordeste)
+    try:
+        from datetime import timedelta
+        hoje = timezone.localdate()
+        ini = (hoje - timedelta(days=365)).strftime('%Y%m%d')
+        fim = hoje.strftime('%Y%m%d')
+        params = urllib.parse.urlencode({
+            'dataInicial': ini,
+            'dataFinal': fim,
+            'pagina': 1,
+            'tamanhoPagina': 10,
+        })
+        pncp_atas_url = f'https://pncp.gov.br/api/consulta/v1/atas?{params}'
+        validate_safe_public_url(pncp_atas_url)
+        req = urllib.request.Request(
+            pncp_atas_url,
+            headers={'Accept': 'application/json', 'User-Agent': 'VERTYX-ERP-MarketPricing/1.0'},
+        )
+        with urllib.request.urlopen(req, timeout=3.5) as resp:
+            if resp.status == 200:
+                payload = json.loads(resp.read().decode('utf-8'))
+                for row in (payload.get('data') or []):
+                    obj_txt = normalize_search_text(row.get('objetoContratacao') or '')
+                    val = row.get('valorTotalEstimado') or row.get('valorGlobal')
+                    if palavras and all(p in obj_txt for p in palavras[:2]) and val:
+                        preco_dec = parse_dec(val)
+                        if Decimal('0.05') <= preco_dec <= Decimal('500000.00'):
+                            coletados.append({
+                                'fornecedor': (row.get('nomeOrgao') or 'Ata Pública PNCP')[:150],
+                                'municipio': (row.get('municipioNome') or 'Aracaju')[:100],
+                                'uf': (row.get('uf') or org.uf or 'SE')[:2],
+                                'canal': PesquisaPrecoConcorrente.CanalPreco.CONTRATO_PUBLICO,
+                                'preco': preco_dec,
+                                'fonte': f"PNCP Ata {row.get('numeroControlePNCPAta', '')}"[:250],
+                            })
+                            if len(coletados) >= 2:
+                                break
+    except Exception:
+        pass
+
+    # 2. Consulta histórico real de Notas Fiscais Recebidas (DF-e SEFAZ) ou Compras na organização
+    if not coletados:
+        try:
+            from operacao.models import ItemCompra
+            from operacao.search_utils import filter_unaccent
+            compras_qs = ItemCompra.objects.filter(compra__organization=org).select_related('compra__fornecedor', 'peca')
+            if calc.peca_id:
+                compras_qs = compras_qs.filter(peca_id=calc.peca_id)
+            else:
+                compras_qs = filter_unaccent(compras_qs, termo_busca, ('descricao', 'peca__descricao'))
+            for ic in compras_qs.order_by('-pk')[:2]:
+                if ic.valor_unitario and ic.valor_unitario > ZERO:
+                    forn_nome = ic.compra.fornecedor.nome if ic.compra and ic.compra.fornecedor else 'Fornecedor NF-e/Compra'
+                    coletados.append({
+                        'fornecedor': f'{forn_nome} (Última Compra/NF-e)'[:150],
+                        'municipio': org.cidade or 'Aracaju',
+                        'uf': (org.uf or 'SE')[:2],
+                        'canal': PesquisaPrecoConcorrente.CanalPreco.ATACADO,
+                        'preco': ic.valor_unitario,
+                        'fonte': f'Histórico Fiscal/Compras ERP #{ic.compra_id}',
+                    })
+        except Exception:
+            pass
+
+    # 3. Se não houver ata pública exata nem NF-e de entrada, registra referência comercial atual do próprio catálogo
+    #    para habilitar comparação imediata de margem reversa na tabela (sem inventar dados fictícios de terceiros)
+    if not coletados and calc.peca and calc.peca.preco_venda and calc.peca.preco_venda > ZERO:
+        ja_tem_ref = PesquisaPrecoConcorrente.objects.filter(
+            organization=org,
+            produto_calculo=calc,
+            concorrente_fornecedor__icontains='Tabela Comercial Atual',
+        ).exists()
+        if not ja_tem_ref:
+            coletados.append({
+                'fornecedor': 'Tabela Comercial Atual (Ref. Balcão / PDV NFC-e)',
+                'municipio': org.cidade or 'Aracaju',
+                'uf': (org.uf or 'SE')[:2],
+                'canal': PesquisaPrecoConcorrente.CanalPreco.VAREJO,
+                'preco': calc.peca.preco_venda,
+                'fonte': f'Catálogo Estoque SKU {calc.peca.sku}',
+            })
+
+    salvos = 0
+    for item in coletados:
+        pesq = PesquisaPrecoConcorrente(
+            organization=org,
+            produto_calculo=calc,
+            descricao_item=calc.nome_produto[:200],
+            concorrente_fornecedor=item['fornecedor'],
+            municipio=item['municipio'],
+            uf=item['uf'],
+            canal=item['canal'],
+            preco_identificado=item['preco'],
+            data_coleta=timezone.localdate(),
+            link_fonte=item['fonte'],
+        )
+        pesq.full_clean()
+        pesq.save()
+        salvos += 1
+
+    if salvos:
+        registrar_log_pricing(
+            user,
+            'PESQUISA_CONCORRENCIA_REGISTRADA',
+            f'Coleta regional executada para {calc.nome_produto}: {salvos} referência(s) vinculada(s).',
+            {'produto_id': calc.pk, 'salvos': salvos},
+        )
+    return {'salvos': salvos, 'termo': termo_busca, 'produto': calc.nome_produto}

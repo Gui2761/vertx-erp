@@ -535,7 +535,12 @@ def pesquisa(request):
         if allowed(request.user, 'contratos'):
             sources.append(('Contratos', g.Contrato.objects.filter(numero__icontains=text), 'gestao:contrato_detalhe'))
         if allowed(request.user,'estoque'):
-            sources.append(('Produtos',g.Peca.objects.filter(Q(sku__icontains=text)|Q(descricao__icontains=text)|Q(gtin=text)|Q(codigo_barras=text)|Q(codigos_alternativos__codigo=text)), 'gestao:peca_detalhe'))
+            from .search_utils import filter_unaccent
+            sources.append((
+                'Produtos',
+                filter_unaccent(g.Peca.objects.all(), text, ('sku', 'descricao', 'marca', 'referencia'), ('gtin', 'codigo_barras', 'codigos_alternativos__codigo')),
+                'gestao:peca_detalhe',
+            ))
         if allowed(request.user,'compras'):
             sources.append(('Fornecedores',g.Fornecedor.objects.filter(Q(nome__icontains=text)|Q(documento__icontains=text)),'gestao:fornecedor_detalhe'))
             buys=m.Compra.objects.filter(Q(fornecedor__nome__icontains=text)|Q(necessidade__icontains=text))

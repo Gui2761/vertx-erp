@@ -46,15 +46,15 @@ def pricing_dashboard(request):
                 ps.inicializar_centros_custo_padrao(request.user)
                 messages.success(request, 'Centros de custo Loja, Assistência e Compartilhado inicializados no ERP com sucesso.')
             elif acao == 'salvar_centro':
-                cc_id = request.POST.get('centro_id')
-                cc = get_object_or_404(CentroCustoRateio, pk=cc_id)
-                pct = request.POST.get('percentual_rateio', '').replace(',', '.')
-                custo = request.POST.get('custo_fixo_mensal', '').replace('.', '').replace(',', '.')
-                if pct:
-                    cc.percentual_rateio = Decimal(pct)
-                if custo:
-                    cc.custo_fixo_mensal = Decimal(custo)
-                cc.observacoes = request.POST.get('observacoes', '')
+                cc_id = ps.parse_int_id(request.POST.get('centro_id'))
+                cc = get_object_or_404(CentroCustoRateio, pk=cc_id, organization=request.organization)
+                pct_raw = (request.POST.get('percentual_rateio') or '').strip()
+                custo_raw = (request.POST.get('custo_fixo_mensal') or '').strip()
+                if pct_raw != '':
+                    cc.percentual_rateio = ps.parse_dec(pct_raw, str(cc.percentual_rateio))
+                if custo_raw != '':
+                    cc.custo_fixo_mensal = ps.parse_dec(custo_raw, str(cc.custo_fixo_mensal))
+                cc.observacoes = (request.POST.get('observacoes') or '').strip()
                 cc.full_clean()
                 cc.save()
                 ps.registrar_log_pricing(
@@ -62,7 +62,7 @@ def pricing_dashboard(request):
                     'CENTRO_CUSTO_ATUALIZADO',
                     f'Centro de custo {cc.nome} atualizado: {cc.percentual_rateio}% (R$ {cc.custo_fixo_mensal:,.2f})',
                 )
-                messages.success(request, f'Centro de custo {cc.nome} atualizado.')
+                messages.success(request, f'✅ Centro de custo {cc.nome} salvo com sucesso (R$ {cc.custo_fixo_mensal:,.2f}/mês).')
         except ValidationError as exc:
             messages.error(request, '; '.join(exc.messages))
         except Exception as exc:
@@ -75,7 +75,8 @@ def pricing_dashboard(request):
     if not centros and ctx['pode_escrever']:
         centros = ps.inicializar_centros_custo_padrao(request.user)
     ctx['centros_custo'] = centros
-    ctx['produtos_recentes'] = CalculadoraPrecoProduto.objects.filter(organization=request.organization)[:6]
+    ctx['total_custos_fixos_erp'] = sum((c.custo_fixo_mensal for c in centros), Decimal('0.00'))
+    ctx['produtos_recentes'] = CalculadoraPrecoProduto.objects.filter(organization=request.organization).select_related('peca')[:6]
     ctx['simulacoes_recentes'] = SimulacaoLanceEdital.objects.filter(organization=request.organization)[:5]
     ctx['pesquisas_recentes'] = PesquisaPrecoConcorrente.objects.filter(organization=request.organization)[:6]
     return render(request, 'comercial/pricing_dashboard.html', ctx)
@@ -83,30 +84,65 @@ def pricing_dashboard(request):
 
 @login_required
 def pricing_produtos(request):
+    from urllib.parse import urlencode
+    from django.core.paginator import Paginator
+    from django.urls import reverse
+    from gestao.models import Peca
+    from operacao.search_utils import filter_unaccent
+
     _require_leitura(request)
     if request.method == 'POST':
         _require_escrita(request)
         acao = request.POST.get('acao')
+        return_q = (request.POST.get('return_q') or request.GET.get('q') or '').strip()
+        return_page = (request.POST.get('return_page') or request.GET.get('page') or '').strip()
         try:
             if acao == 'salvar_produto':
-                prod_id = request.POST.get('produto_id')
-                calc = ps.salvar_calculo_produto(request.user, request.POST, instance_id=int(prod_id) if prod_id else None)
-                messages.success(request, f'Precificação de {calc.nome_produto} salva com sucesso.')
+                prod_id = ps.parse_int_id(request.POST.get('produto_id'))
+                calc = ps.salvar_calculo_produto(request.user, request.POST, instance_id=prod_id)
+                messages.success(
+                    request,
+                    f'✅ Precificação de "{calc.nome_produto}" salva! Custo Base: R$ {calc.custo_base:,.2f} · Break-even: R$ {calc.preco_equilibrio:,.2f} · Preço-Alvo: R$ {calc.preco_alvo:,.2f}.',
+                )
+            elif acao == 'importar_estoque':
+                atualizar = request.POST.get('atualizar_custos') == '1'
+                res = ps.importar_produtos_do_estoque(request.user, atualizar_custos_existentes=atualizar)
+                messages.success(
+                    request,
+                    f'📦 Importação concluída! {res["importados"]} novo(s) produto(s) trazido(s) do Estoque, {res["vinculados"]} vinculado(s) e {res["ignorados"]} já existente(s) preservado(s) sem duplicidade.',
+                )
+            elif acao == 'coletar_mercado_regional':
+                prod_id = ps.parse_int_id(request.POST.get('produto_id'))
+                res = ps.coletar_referencias_regionais_produto(request.user, prod_id)
+                if res['salvos'] > 0:
+                    messages.success(request, f'🔎 Coleta regional concluída para "{res["produto"]}": {res["salvos"]} referência(s) registrada(s).')
+                else:
+                    messages.info(request, f'Nenhuma nova ata pública inédita encontrada para "{res["produto"]}". Você pode registrar cotação direta de concorrente.')
             elif acao == 'salvar_pesquisa':
                 pesq = ps.salvar_pesquisa_concorrente(request.user, request.POST)
-                messages.success(request, f'Pesquisa de preço de {pesq.descricao_item} ({pesq.concorrente_fornecedor}) registrada.')
+                messages.success(request, f'✅ Pesquisa de preço de {pesq.descricao_item} ({pesq.concorrente_fornecedor}) registrada.')
         except ValidationError as exc:
             messages.error(request, '; '.join(exc.messages))
         except Exception as exc:
             messages.error(request, f'Erro ao salvar: {exc}')
-        return redirect('operacao:pricing_produtos')
+
+        base_url = reverse('operacao:pricing_produtos')
+        qs_params = {k: v for k, v in (('q', return_q), ('page', return_page)) if v}
+        return redirect(f'{base_url}?{urlencode(qs_params)}' if qs_params else base_url)
 
     ctx = _base_context(request, 'produtos')
     busca = (request.GET.get('q') or '').strip()
-    qs = CalculadoraPrecoProduto.objects.filter(organization=request.organization)
+    qs = CalculadoraPrecoProduto.objects.filter(organization=request.organization).select_related('peca').prefetch_related('pesquisas_concorrentes')
     if busca:
-        qs = qs.filter(nome_produto__icontains=busca) | qs.filter(sku_referencia__icontains=busca)
-    ctx['produtos'] = qs
+        qs = filter_unaccent(qs, busca, ('nome_produto', 'sku_referencia', 'marca', 'modelo'))
+
+    paginator = Paginator(qs, 50)
+    page_obj = paginator.get_page(request.GET.get('page'))
+
+    ctx['produtos'] = page_obj
+    ctx['page_obj'] = page_obj
+    ctx['total_precificados'] = paginator.count
+    ctx['total_estoque_disponivel'] = Peca.objects.filter(organization=request.organization, ativo=True).count()
     ctx['busca'] = busca
     ctx['pesquisas'] = PesquisaPrecoConcorrente.objects.filter(organization=request.organization)[:15]
     return render(request, 'comercial/pricing_produtos.html', ctx)
@@ -123,9 +159,9 @@ def pricing_hora_tecnica(request):
                 ps.inicializar_especialidades_padrao(request.user)
                 messages.success(request, 'Especialidades técnicas da Engenharia Clínica inicializadas com sucesso.')
             elif acao == 'salvar_hora':
-                hora_id = request.POST.get('hora_id')
-                hora = ps.salvar_calculo_hora_tecnica(request.user, request.POST, instance_id=int(hora_id) if hora_id else None)
-                messages.success(request, f'Hora técnica da especialidade {hora.especialidade} atualizada com sucesso.')
+                hora_id = ps.parse_int_id(request.POST.get('hora_id'))
+                hora = ps.salvar_calculo_hora_tecnica(request.user, request.POST, instance_id=hora_id)
+                messages.success(request, f'✅ Hora técnica da especialidade {hora.especialidade} atualizada com sucesso.')
         except ValidationError as exc:
             messages.error(request, '; '.join(exc.messages))
         except Exception as exc:
@@ -148,8 +184,8 @@ def pricing_simulacoes(request):
         acao = request.POST.get('acao')
         try:
             if acao == 'salvar_simulacao':
-                sim_id = request.POST.get('simulacao_id')
-                sim = ps.salvar_simulacao_lance(request.user, request.POST, instance_id=int(sim_id) if sim_id else None)
+                sim_id = ps.parse_int_id(request.POST.get('simulacao_id'))
+                sim = ps.salvar_simulacao_lance(request.user, request.POST, instance_id=sim_id)
                 if sim.lance_abaixo_do_piso:
                     messages.warning(
                         request,
@@ -179,8 +215,8 @@ def pricing_simulacao_detalhe(request, pk: int):
         acao = request.POST.get('acao')
         try:
             if acao == 'atualizar_lance':
-                lance_raw = request.POST.get('lance_simulado_disputa', '').replace('.', '').replace(',', '.')
-                sim.lance_simulado_disputa = Decimal(lance_raw) if lance_raw else None
+                lance_raw = (request.POST.get('lance_simulado_disputa') or '').strip()
+                sim.lance_simulado_disputa = ps.parse_dec(lance_raw) if lance_raw else None
                 sim.save()
                 ps.registrar_log_pricing(
                     request.user,

@@ -15,6 +15,11 @@
     <button class="btn btn-primary fw-bold" onclick="window.print()">
       <i class="bi bi-printer me-1"></i> Imprimir Cupom
     </button>
+    {% if sale.public_id %}
+    <a class="btn btn-outline-danger fw-bold" id="btn-pdf-receipt" href="{% url 'operacao:pdv_receipt_pdf' sale.public_id %}?largura=80" target="_blank">
+      <i class="bi bi-file-earmark-pdf-fill me-1"></i> PDF 80mm
+    </a>
+    {% endif %}
     {% if nfce_info %}
       {% if nfce_info.tem_certificado %}
         <span class="badge bg-success py-2 px-3 fs-6">
@@ -463,47 +468,63 @@
 }
 
 /* ==========================================================================
-   CONFIGURAÇÃO DA IMPRESSORA TÉRMICA (@media print)
+   CONFIGURAÇÃO DA IMPRESSORA TÉRMICA (@media print) — BOBINA 80mm / 58mm SEM CORTES
    ========================================================================== */
 @media print {
   @page {
-    margin: 0 !important;
-    size: auto;
+    size: 80mm auto;
+    margin: 2mm 2mm !important;
   }
   body, html {
     margin: 0 !important;
     padding: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
     background: #ffffff !important;
     color: #000000 !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
-  .vx-no-print, header, nav, footer, .navbar, .vx-nav, .vx-skip {
+  .vx-main, main, #conteudo {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+  .vx-no-print, .vx-breadcrumb, .sv-connection, .vx-connection, .sv-bottom, .vx-bottom, header:not(.receipt-header), nav, footer:not(.receipt-footer), .navbar, .vx-nav, .vx-skip {
     display: none !important;
   }
   .receipt-wrapper {
     padding: 0 !important;
     margin: 0 !important;
     background: none !important;
-    display: flex !important;
-    justify-content: flex-start !important;
+    display: block !important;
     width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
   }
   .thermal-receipt {
     box-shadow: none !important;
     border-radius: 0 !important;
-    margin: 0 !important;
-    padding: 4px 2px !important;
+    margin: 0 auto !important;
+    padding: 2mm 1mm !important;
     box-sizing: border-box !important;
-    width: 100% !important;
+    page-break-inside: avoid;
+    break-inside: avoid;
   }
   .thermal-receipt * {
     color: #000000 !important;
     font-weight: 700 !important;
   }
   .thermal-receipt.width-80mm {
-    width: 74mm !important;
-    max-width: 74mm !important;
+    width: 72mm !important;
+    max-width: 72mm !important;
   }
   .thermal-receipt.width-58mm {
     width: 50mm !important;
@@ -521,17 +542,26 @@ function setPaperWidth(width) {
   const slip = document.getElementById('thermalSlip');
   const btn80 = document.getElementById('btn-mode-80');
   const btn58 = document.getElementById('btn-mode-58');
+  const btnPdf = document.getElementById('btn-pdf-receipt');
   
   if (width === '58mm') {
     slip.classList.remove('width-80mm');
     slip.classList.add('width-58mm');
     btn58.classList.add('active');
     btn80.classList.remove('active');
+    if (btnPdf) {
+      btnPdf.href = btnPdf.href.replace(/largura=\d+/, 'largura=58');
+      btnPdf.innerHTML = '<i class="bi bi-file-earmark-pdf-fill me-1"></i> PDF 58mm';
+    }
   } else {
     slip.classList.remove('width-58mm');
     slip.classList.add('width-80mm');
     btn80.classList.add('active');
     btn58.classList.remove('active');
+    if (btnPdf) {
+      btnPdf.href = btnPdf.href.replace(/largura=\d+/, 'largura=80');
+      btnPdf.innerHTML = '<i class="bi bi-file-earmark-pdf-fill me-1"></i> PDF 80mm';
+    }
   }
 }
 

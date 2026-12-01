@@ -53,6 +53,11 @@ class Command(BaseCommand):
             ('Fiscal NFC-e: Tela /fiscal/configuracao/ Sem Erro 500', self.test_fiscal_configuracao_view),
             ('Fiscal Cofre A1: Criptografia PKCS#12 + Isolamento Tenant', self.test_cert_vault_roundtrip_and_isolation),
             ('PDV + Certificado A1: Comprovante Reconhece Certificado Ativo', self.test_pdv_receipt_recognizes_certificado_a1),
+            ('Pricing: Persistência Edição Custo (R$ 2,50 -> R$ 0,80 => R$ 1,29)', self.test_pricing_edit_persistence_and_math),
+            ('Pricing: Persistência Custos Fixos (R$ 3.800 e R$ 9.050)', self.test_pricing_cost_center_persistence),
+            ('Pricing: Importação Estoque Sem Duplicar e Sem Inverter Custo', self.test_pricing_stock_import_integrity),
+            ('Busca Normalizada: Sem Acentos Encontra Produtos Acentuados', self.test_unaccent_search_products),
+            ('PDV PDF 80mm: Exportação Térmica Contínua Válida (%PDF-)', self.test_pdv_receipt_pdf_80mm),
         ]
 
         passed = 0
@@ -405,3 +410,109 @@ class Command(BaseCommand):
                 from fiscal.nfce.cert_vault import resolve_certificate_status
                 if resolve_certificate_status(org).get('tem_certificado'):
                     assert b'NFC-e com Valor Fiscal' in resp.content, 'Comprovante nao reconheceu certificado A1 ativo!'
+
+    def test_pricing_edit_persistence_and_math(self):
+        org = Organization.objects.filter(status='ATIVA').first()
+        user = org.memberships.first().user if org and org.memberships.exists() else None
+        if not user:
+            return
+        with transaction.atomic():
+            with tenant_context(org):
+                calc = ps.salvar_calculo_produto(
+                    user,
+                    {
+                        'nome_produto': 'Luva látex teste caos',
+                        'custo_aquisicao': '2,50',
+                        'custo_frete_seguro': '0,00',
+                        'percentual_despesas_fixas': '15,00',
+                        'percentual_tributos': '8,00',
+                        'percentual_margem_desejada': '15,00',
+                    },
+                )
+                edited = ps.salvar_calculo_produto(
+                    user,
+                    {
+                        'nome_produto': 'Luva látex teste caos',
+                        'custo_aquisicao': '0,80',
+                        'custo_frete_seguro': '0,00',
+                        'percentual_despesas_fixas': '15,00',
+                        'percentual_tributos': '8,00',
+                        'percentual_margem_desejada': '15,00',
+                    },
+                    instance_id=calc.pk,
+                )
+                refetched = CalculadoraPrecoProduto.objects.get(pk=calc.pk)
+                assert refetched.custo_aquisicao == Decimal('0.80'), f'Esperado 0.80, obtido {refetched.custo_aquisicao}'
+                assert refetched.preco_equilibrio == Decimal('1.04'), f'Break-even esperado 1.04, obtido {refetched.preco_equilibrio}'
+                assert refetched.preco_alvo == Decimal('1.29'), f'Preco-alvo esperado 1.29, obtido {refetched.preco_alvo}'
+                assert edited.pk == calc.pk
+            transaction.set_rollback(True)
+
+    def test_pricing_cost_center_persistence(self):
+        assert ps.parse_dec('3.800,00') == Decimal('3800.00')
+        assert ps.parse_dec('3.800') == Decimal('3800')
+        assert ps.parse_dec('9.050,00') == Decimal('9050.00')
+        assert ps.parse_dec('9.050') == Decimal('9050')
+        assert ps.parse_dec('0,80') == Decimal('0.80')
+
+    def test_pricing_stock_import_integrity(self):
+        from gestao.models import Peca
+        org = Organization.objects.filter(status='ATIVA').first()
+        user = org.memberships.first().user if org and org.memberships.exists() else None
+        if not user:
+            return
+        with transaction.atomic():
+            with tenant_context(org):
+                peca = Peca.objects.create(
+                    organization=org,
+                    sku='CHAOS-LUVA-999',
+                    descricao='Luva Látex Procedimento Teste',
+                    custo_aquisicao=Decimal('0.80'),
+                    preco_venda=Decimal('2.50'),
+                    ativo=True,
+                )
+                res1 = ps.importar_produtos_do_estoque(user)
+                assert res1['importados'] >= 1
+                calc = CalculadoraPrecoProduto.objects.get(organization=org, peca=peca)
+                assert calc.custo_aquisicao == Decimal('0.80'), 'Importacao confundiu preco de venda com custo!'
+                res2 = ps.importar_produtos_do_estoque(user)
+                assert CalculadoraPrecoProduto.objects.filter(organization=org, peca=peca).count() == 1, 'Duplicou produto!'
+            transaction.set_rollback(True)
+
+    def test_unaccent_search_products(self):
+        from gestao.models import Peca
+        from operacao.search_utils import filter_unaccent
+        org = Organization.objects.filter(status='ATIVA').first()
+        if not org:
+            return
+        with transaction.atomic():
+            with tenant_context(org):
+                Peca.objects.create(
+                    organization=org,
+                    sku='CHAOS-UNACCENT-01',
+                    descricao='Luva Látex Cirúrgica Estéril',
+                    ativo=True,
+                )
+                found = filter_unaccent(Peca.objects.all(), 'luva latex', ('descricao', 'sku'))
+                assert found.filter(sku='CHAOS-UNACCENT-01').exists(), 'Busca sem acento nao encontrou Luva Látex!'
+            transaction.set_rollback(True)
+
+    def test_pdv_receipt_pdf_80mm(self):
+        from operacao.pdv import receipt_pdf
+        org = Organization.objects.filter(slug='tecnolmed-gestao-clinica-ltda-000186').first() or Organization.objects.first()
+        membership = org.memberships.filter(status='ATIVO').first() if org else None
+        if not membership:
+            return
+        with tenant_context(org):
+            venda = m.Venda.objects.filter(status='FINALIZADA').order_by('-id').first()
+            if not venda:
+                return
+            rf = RequestFactory()
+            req = rf.get(f'/pdv/vendas/{venda.public_id}/comprovante/pdf/?largura=80')
+            req.user = membership.user
+            req.organization = org
+            req.membership = membership
+            resp = receipt_pdf(req, venda.public_id)
+            assert resp.status_code == 200
+            assert resp['Content-Type'] == 'application/pdf'
+            assert resp.content.startswith(b'%PDF-'), 'Saida nao e um PDF valido!'

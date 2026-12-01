@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load l10n %}
 {% block title %}Market &amp; Pricing · VERTYX ERP{% endblock %}
 
 {% block content %}
@@ -90,55 +91,96 @@
             <td class="text-secondary small">{{ cc.observacoes|truncatechars:80 }}</td>
             {% if pode_escrever %}
             <td class="text-end">
-              <button class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#modal-cc-{{ cc.pk }}">
-                <i class="bi bi-pencil"></i>
+              <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#modal-cc-{{ cc.pk|unlocalize }}" title="Editar custos fixos e rateio">
+                <i class="bi bi-pencil me-1"></i>Editar
               </button>
             </td>
             {% endif %}
           </tr>
-
-          {% if pode_escrever %}
-          <div class="modal fade" id="modal-cc-{{ cc.pk }}" tabindex="-1">
-            <div class="modal-dialog">
-              <form method="post" class="modal-content">
-                {% csrf_token %}
-                <input type="hidden" name="acao" value="salvar_centro">
-                <input type="hidden" name="centro_id" value="{{ cc.pk }}">
-                <div class="modal-header">
-                  <h5 class="modal-title">Editar {{ cc.nome }}</h5>
-                  <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
-                <div class="modal-body">
-                  <div class="mb-3">
-                    <label class="form-label small">Percentual de Rateio (%)</label>
-                    <input type="text" name="percentual_rateio" class="form-control" value="{{ cc.percentual_rateio }}" required>
-                  </div>
-                  <div class="mb-3">
-                    <label class="form-label small">Custo Fixo Mensal (R$)</label>
-                    <input type="text" name="custo_fixo_mensal" class="form-control" value="{{ cc.custo_fixo_mensal }}" required>
-                  </div>
-                  <div class="mb-3">
-                    <label class="form-label small">Observações</label>
-                    <textarea name="observacoes" class="form-control" rows="3">{{ cc.observacoes }}</textarea>
-                  </div>
-                </div>
-                <div class="modal-footer">
-                  <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancelar</button>
-                  <button type="submit" class="btn btn-sm btn-primary">Salvar Alterações</button>
-                </div>
-              </form>
-            </div>
-          </div>
-          {% endif %}
           {% empty %}
           <tr>
             <td colspan="6" class="text-center py-4 text-secondary">Nenhum centro de custo cadastrado.</td>
           </tr>
           {% endfor %}
         </tbody>
+        {% if centros_custo %}
+        <tfoot class="table-light">
+          <tr>
+            <td colspan="3" class="fw-bold text-end">Total Consolidado de Custos Fixos Mensais:</td>
+            <td class="fw-bold text-primary">R$ {{ total_custos_fixos_erp|floatformat:2 }}</td>
+            <td colspan="{% if pode_escrever %}2{% else %}1{% endif %}"></td>
+          </tr>
+        </tfoot>
+        {% endif %}
       </table>
     </div>
   </div>
+
+  {% if pode_escrever %}
+  {% for cc in centros_custo %}
+  <div class="modal fade" id="modal-cc-{{ cc.pk|unlocalize }}" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+      <form method="post" action="{% url 'operacao:pricing_dashboard' %}" class="modal-content">
+        {% csrf_token %}
+        <input type="hidden" name="acao" value="salvar_centro">
+        <input type="hidden" name="centro_id" value="{{ cc.pk|unlocalize }}">
+        <div class="modal-header">
+          <h5 class="modal-title"><i class="bi bi-calculator me-2 text-primary"></i>Editar {{ cc.nome }}</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fechar"></button>
+        </div>
+        <div class="modal-body">
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Percentual de Rateio (%)</label>
+            <input type="text" name="percentual_rateio" class="form-control" value="{{ cc.percentual_rateio|floatformat:2 }}" required>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Custo Fixo Mensal Total (R$)</label>
+            <input type="text" name="custo_fixo_mensal" id="input-custo-cc-{{ cc.pk|unlocalize }}" class="form-control fw-bold text-success" value="{{ cc.custo_fixo_mensal|floatformat:2 }}" required>
+            <div class="mt-2 p-2 rounded border bg-body-tertiary">
+              <label class="form-label small text-secondary mb-1">💡 Somador rápido de parcelas (opcional — ex: <code>1300 + 600 + 600 + 700 + 600</code>):</label>
+              <div class="input-group input-group-sm">
+                <input type="text" class="form-control" id="expr-cc-{{ cc.pk|unlocalize }}" placeholder="Digite valores separados por +">
+                <button type="button" class="btn btn-outline-primary" onclick="somarParcelasCentro('{{ cc.pk|unlocalize }}')">Calcular Soma</button>
+              </div>
+            </div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Composição / Memória de Custos Fixos</label>
+            <textarea name="observacoes" id="obs-cc-{{ cc.pk|unlocalize }}" class="form-control" rows="3" placeholder="Ex: Aluguel 1.300 + Energia 600 + Contador 600 + Farmacêutica 700 + Alimentação 600">{{ cc.observacoes }}</textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+          <button type="submit" class="btn btn-sm btn-primary fw-semibold"><i class="bi bi-check2-circle me-1"></i>Salvar Alterações</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endfor %}
+  <script>
+    function somarParcelasCentro(ccId) {
+      const exprEl = document.getElementById('expr-cc-' + ccId);
+      const targetEl = document.getElementById('input-custo-cc-' + ccId);
+      if (!exprEl || !targetEl) return;
+      const parts = exprEl.value.split('+');
+      let sum = 0;
+      for (let raw of parts) {
+        let s = raw.trim().replace(/[^\d.,-]/g, '');
+        if (!s) continue;
+        if (s.includes(',')) {
+          s = s.replace(/\./g, '').replace(',', '.');
+        } else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) {
+          s = s.replace(/\./g, '');
+        }
+        const val = parseFloat(s);
+        if (!isNaN(val)) sum += val;
+      }
+      if (sum > 0) {
+        targetEl.value = sum.toFixed(2).replace('.', ',');
+      }
+    }
+  </script>
+  {% endif %}
 
   <!-- Resumo Produtos & Simulações -->
   <div class="row g-4">

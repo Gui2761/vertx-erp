@@ -78,11 +78,16 @@ def lista(request, resource):
     search = request.GET.get('q', '').strip()
     field = 'descricao' if resource in ['peca', 'lancamento'] else 'numero' if resource == 'contrato' else 'cliente__nome_razao_social' if resource == 'orcamento' else 'nome'
     if search:
+        from operacao.search_utils import filter_unaccent
         if resource == 'peca':
-            from django.db.models import Q
-            qs = qs.filter(Q(descricao__icontains=search) | Q(sku__icontains=search) | Q(gtin=search) | Q(codigo_barras=search) | Q(codigos_alternativos__codigo=search)).distinct()
+            qs = filter_unaccent(
+                qs,
+                search,
+                ('descricao', 'sku', 'marca', 'fabricante', 'referencia'),
+                ('gtin', 'codigo_barras', 'codigos_alternativos__codigo'),
+            ).distinct()
         else:
-            qs = qs.filter(**{field + '__icontains': search})
+            qs = filter_unaccent(qs, search, (field,))
     if request.GET.get('status') in SITUATIONS and resource in ['orcamento', 'contrato', 'lancamento']:
         qs = reporting.situation(qs, request.GET['status'])
     if resource == 'peca':
