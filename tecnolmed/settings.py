@@ -216,3 +216,14 @@ SHORT_DATE_FORMAT = "d/m/Y"
 
 # Desativado na versão candidata. O entrypoint de contingência é explícito.
 CONTINGENCIA_JORNADA_CONTRATUAL = False
+
+# Configuração de E-mail Transacional (Recuperação de Senha e Notificações)
+EMAIL_BACKEND = config("EMAIL_BACKEND", default="django.core.mail.backends.smtp.EmailBackend")
+EMAIL_HOST = config("EMAIL_HOST", default="localhost")
+EMAIL_PORT = config("EMAIL_PORT", default=587, cast=int)
+EMAIL_USE_TLS = config("EMAIL_USE_TLS", default=True, cast=bool)
+EMAIL_USE_SSL = config("EMAIL_USE_SSL", default=False, cast=bool)
+EMAIL_HOST_USER = config("EMAIL_HOST_USER", default="")
+EMAIL_HOST_PASSWORD = config("EMAIL_HOST_PASSWORD", default="")
+DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="VERTYX ERP <vertyxsuporte@gmail.com>")
+EMAIL_TIMEOUT = config("EMAIL_TIMEOUT", default=10, cast=int)
