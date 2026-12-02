@@ -220,23 +220,33 @@ def tecnico(request):
     from .technician_access import calls_for
     from .models import Chamado
     if tecnico_selecionado and tecnico_selecionado.usuario:
-        calls = calls_for(tecnico_selecionado.usuario).exclude(status__in=['CANCELADO', 'CONCLUIDO'])
+        calls = calls_for(tecnico_selecionado.usuario).exclude(status__in=['CANCELADO', 'CONCLUIDO', 'REJEITADO_CONTRATO', 'ACEITO_FINALIZADO'])
     elif not is_gestor:
-        calls = calls_for(request.user).exclude(status__in=['CANCELADO', 'CONCLUIDO'])
+        calls = calls_for(request.user).exclude(status__in=['CANCELADO', 'CONCLUIDO', 'REJEITADO_CONTRATO', 'ACEITO_FINALIZADO'])
     else:
-        calls = Chamado.objects.exclude(status__in=['CANCELADO', 'CONCLUIDO'])
+        calls = Chamado.objects.exclude(status__in=['CANCELADO', 'CONCLUIDO', 'REJEITADO_CONTRATO', 'ACEITO_FINALIZADO'])
 
     calls = calls.select_related('cliente', 'unidade', 'equipamento').order_by('agendada_para', 'pk')
 
-    ongoing = [item for _, items in groups for item in items if not item.get('blocked') and item['order'].status in ['EXECUCAO', 'DESLOCAMENTO', 'AG_PECA', 'AG_CLIENTE', 'AG_APROVACAO']]
+    ongoing = [
+        item for _, items in groups for item in items
+        if not item.get('blocked') and item['order'].status in [
+            'AUTORIZADA', 'EXECUCAO', 'DESLOCAMENTO', 'AG_PECA', 'AG_CLIENTE',
+            'AG_APROVACAO', 'EQ_RETIRADO', 'EM_BANCADA', 'AG_DEVOLUCAO',
+            'ATIVIDADE_CONCLUIDA', 'EQ_DEVOLVIDO', 'SEM_REPARO', 'AG_ACEITE_UNIDADE',
+        ]
+    ]
     hoje_items = next((items for title, items in groups if title == 'Hoje'), [])
     atrasadas_items = next((items for title, items in groups if title == 'Atrasadas'), [])
+    from .os_workflow import indicadores_custodia_os
+    custodia = indicadores_custodia_os(orders)
 
     metrics = {
         'hoje': len(hoje_items),
         'em_andamento': len(ongoing),
         'atrasadas': len(atrasadas_items),
         'chamados': calls.count(),
+        **custodia,
     }
 
     return render(request, 'operacao/tecnico.html', {
@@ -245,6 +255,7 @@ def tecnico(request):
         'calls_count': calls.count(),
         'ongoing': ongoing,
         'metrics': metrics,
+        'custodia': custodia,
         'is_gestor': is_gestor,
         'tecnico_selecionado': tecnico_selecionado,
         'tecnicos_disponiveis': tecnicos_disponiveis,

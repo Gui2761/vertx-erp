@@ -207,7 +207,7 @@ class Chamado(Validado):
     aceite_hash = models.CharField(max_length=64, blank=True)
     observacoes_internas = models.TextField(blank=True)
     request_id = models.UUIDField(null=True, blank=True, editable=False)
-    status = models.CharField(max_length=30, choices=[
+    status = models.CharField(max_length=35, choices=[
         ('ABERTO', 'Aberto'),
         ('EM_ANALISE_SUPERVISOR', 'Em análise do Supervisor do Contrato'),
         ('DEVOLVIDO_UNIDADE', 'Devolvido à Unidade'),
@@ -217,10 +217,18 @@ class Chamado(Validado):
         ('AG_AGENDAMENTO', 'Aguardando agendamento'),
         ('AGENDADO', 'Agendado'),
         ('CONVERTIDO', 'Convertido em OS'),
+        ('AUTORIZADO', 'Autorizado'),
+        ('EM_DESLOCAMENTO', 'Em deslocamento'),
         ('EM_ATENDIMENTO', 'Em atendimento'),
-        ('AG_PECA', 'Aguardando peça'),
-        ('AG_APROVACAO', 'Aguardando aprovação'),
+        ('AG_PECA', 'Aguardando peças'),
+        ('AG_APROVACAO', 'Aguardando autorização'),
         ('AG_CLIENTE', 'Aguardando cliente'),
+        ('EQ_RETIRADO', 'Equipamento retirado para manutenção'),
+        ('EM_BANCADA', 'Em manutenção na bancada'),
+        ('AG_DEVOLUCAO', 'Aguardando devolução'),
+        ('ATIVIDADE_CONCLUIDA', 'Atividade concluída'),
+        ('EQ_DEVOLVIDO', 'Equipamento devolvido'),
+        ('SEM_REPARO', 'Sem possibilidade de reparo'),
         ('AG_ACEITE_UNIDADE', 'Aguardando aceite da unidade'),
         ('ACEITO_FINALIZADO', 'Aceito e finalizado'),
         ('CONCLUIDO', 'Concluído'),
@@ -782,6 +790,7 @@ class NecessidadePecaOS(Validado):
     deposito = models.ForeignKey(Deposito, on_delete=models.PROTECT)
     quantidade = models.DecimalField(max_digits=14, decimal_places=3, validators=[MinValueValidator(Decimal('0.001'))])
     urgencia = models.CharField(max_length=10, choices=PRIORIDADES, default='NORMAL')
+    previsao_atendimento = models.DateField('Previsão de atendimento / peça', null=True, blank=True)
     observacoes = models.TextField(blank=True)
     resolvida_em = models.DateTimeField(null=True, blank=True, editable=False)
     compra = models.ForeignKey(Compra, on_delete=models.PROTECT, null=True, blank=True, editable=False)

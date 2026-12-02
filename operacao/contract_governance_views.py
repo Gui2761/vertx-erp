@@ -19,6 +19,7 @@ from operacao.contract_governance import (
     abrir_chamado_unidade,
     aceitar_unidade,
     autorizar_cadastro_equipamento,
+    autorizar_os_contratante,
     calcular_metricas_sla,
     conceder_vinculo_contrato,
     decidir_chamado_supervisor,
@@ -35,7 +36,7 @@ from operacao.contract_governance import (
     scoped_units,
 )
 from operacao.contract_governance_models import PAPEIS_CONTRATO, VinculoUsuarioContrato
-from ordens.models import Assinatura, Foto
+from ordens.models import Assinatura, Foto, TermoEquipamentoOS
 from ordens.reports import gerar_pdf
 from ordens.services import regularizar_vinculo_equipamento_os
 from platform_core.access import effective_role
@@ -213,6 +214,13 @@ def contrato_chamado_detalhe(request, pk):
                     vincular_na_unidade=True,
                 )
                 messages.success(request, 'Vínculo Equipamento ↔ Unidade regularizado com sucesso.')
+            elif acao == 'autorizar_os' and chamado.ordem_id:
+                autorizar_os_contratante(
+                    request.user,
+                    chamado.pk,
+                    observacao=request.POST.get('observacao', ''),
+                )
+                messages.success(request, f'OS {chamado.ordem.numero} autorizada para atendimento.')
             return redirect('operacao:contrato_chamado_detalhe', pk=chamado.pk)
         except (ValidationError, PermissionDenied, ValueError, KeyError) as exc:
             msg = '; '.join(exc.messages) if hasattr(exc, 'messages') else str(exc)
@@ -224,6 +232,10 @@ def contrato_chamado_detalhe(request, pk):
     tecnicos_disponiveis = list(Tecnico.objects.filter(ativo=True).order_by('nome')) if is_contractor_manager(request.user) else []
     assinaturas = list(chamado.ordem.assinaturas.select_related('conferencia').order_by('-ciclo')) if chamado.ordem_id else []
     fotos = list(chamado.ordem.fotos.all()) if chamado.ordem_id else []
+    termos = list(chamado.ordem.termos_equipamento.all()) if chamado.ordem_id else []
+    from operacao.os_workflow import historico_cronologico_os
+    timeline_os = historico_cronologico_os(chamado.ordem) if chamado.ordem_id else []
+    pecas_pendentes = list(chamado.ordem.necessidades_pecas.select_related('peca').filter(resolvida_em__isnull=True)) if chamado.ordem_id else []
     eq_opcoes = list(scoped_equipments(request.user, include_unlinked=True).filter(cliente_id=chamado.cliente_id))
 
     return render(request, 'operacao/contrato_chamado_detalhe.html', {
@@ -234,9 +246,13 @@ def contrato_chamado_detalhe(request, pk):
         'tecnicos_disponiveis': tecnicos_disponiveis,
         'assinaturas': assinaturas,
         'fotos': fotos,
+        'termos': termos,
+        'timeline_os': timeline_os,
+        'pecas_pendentes': pecas_pendentes,
         'eq_opcoes': eq_opcoes,
         'can_supervise': role in ('SUPERVISOR_CONTRATO', 'ADMIN', 'GESTOR') and chamado.status in ('EM_ANALISE_SUPERVISOR', 'ABERTO'),
         'can_dispatch': is_contractor_manager(request.user) and not chamado.ordem_id and chamado.status in ('APROVADO_CONTRATO', 'ABERTO', 'TRIAGEM'),
+        'can_authorize_os': bool(chamado.ordem_id and chamado.ordem.status in ('ABERTA', 'AG_APROVACAO') and role in ('SUPERVISOR_CONTRATO', 'DIRETOR_HOSPITAL', 'GERENTE_UBS', 'SECRETARIO_SAUDE', 'ADMIN', 'GESTOR')),
         'can_accept': role in ('DIRETOR_HOSPITAL', 'GERENTE_UBS', 'SUPERVISOR_CONTRATO', 'ADMIN', 'GESTOR') and chamado.status == 'AG_ACEITE_UNIDADE',
         'can_resubmit': role in ('DIRETOR_HOSPITAL', 'GERENTE_UBS', 'SUPERVISOR_CONTRATO') and chamado.status == 'DEVOLVIDO_UNIDADE',
         'is_contractor': is_contractor_manager(request.user),
@@ -306,6 +322,18 @@ def contrato_os_foto(request, pk, foto_id):
     ordem = get_object_or_404(scoped_orders(request.user), pk=pk)
     foto = get_object_or_404(Foto, pk=foto_id, ordem=ordem)
     resp = FileResponse(foto.arquivo.open('rb'), content_type='image/jpeg')
+    resp['Cache-Control'] = 'private, no-store'
+    return resp
+
+
+@login_required
+def contrato_os_termo_pdf(request, pk, termo_id):
+    require(request.user, 'contrato_portal')
+    ordem = get_object_or_404(scoped_orders(request.user), pk=pk)
+    termo = get_object_or_404(TermoEquipamentoOS, pk=termo_id, ordem=ordem)
+    from operacao.os_workflow import gerar_termo_pdf
+    resp = HttpResponse(gerar_termo_pdf(termo), content_type='application/pdf')
+    resp['Content-Disposition'] = f'attachment; filename="{termo.numero_termo}.pdf"'
     resp['Cache-Control'] = 'private, no-store'
     return resp
 

@@ -19,8 +19,15 @@ def indicators(user):
         concluidas_mes=Count('pk', filter=Q(status__in=['FINALIZADA','APROVADA','FATURADA'], conclusao__date__range=(month_start, today))),
     )
     ctx = {
-        'os_abertas': totals.get('ABERTA', 0) + totals.get('AGENDADA', 0),
-        'os_andamento': sum(totals.get(s, 0) for s in ('EXECUCAO','DESLOCAMENTO','AG_PECA','AG_CLIENTE','AG_APROVACAO')),
+        'os_abertas': totals.get('ABERTA', 0) + totals.get('AUTORIZADA', 0) + totals.get('AGENDADA', 0),
+        'os_andamento': sum(
+            totals.get(s, 0)
+            for s in (
+                'EXECUCAO', 'DESLOCAMENTO', 'AG_PECA', 'AG_CLIENTE', 'AG_APROVACAO',
+                'EQ_RETIRADO', 'EM_BANCADA', 'AG_DEVOLUCAO', 'ATIVIDADE_CONCLUIDA',
+                'EQ_DEVOLVIDO', 'SEM_REPARO', 'AG_ACEITE_UNIDADE',
+            )
+        ),
         'os_atrasadas': extra_os['atrasadas'],
         'os_concluidas_mes': extra_os['concluidas_mes'],
     }
@@ -83,9 +90,18 @@ def operational_metrics(user, start, end, status_totals=None):
         vencidas=Count('pk', filter=Q(data_prevista__lt=today)),
         proximas=Count('pk', filter=Q(data_prevista__range=(today, today + timezone.timedelta(days=30)))),
     )
-    cards = [('Chamados abertos', calls.count(), '/chamados/'), ('Aguardando peças', ag_peca_cnt, '/estoque/necessidades/'), ('Aguardando aprovação', ag_aprov_cnt, '/ordens/?status=AG_APROVACAO'),
-             ('Preventivas vencidas', pp_agg['vencidas'] + pv_agg['vencidas'], '/planejamento/?grupo=PREVENTIVAS_ATRASADAS'),
-             ('Preventivas próximas (30 dias)', pp_agg['proximas'] + pv_agg['proximas'], '/planejamento/?grupo=PREVENTIVAS')]
+    from .os_workflow import indicadores_custodia_os
+    custodia = indicadores_custodia_os(orders)
+    cards = [
+        ('Equipamentos retirados', custodia['equipamentos_retirados'], '/ordens/?custodia=retirados'),
+        ('Aguardando peças', custodia['aguardando_pecas'], '/ordens/?custodia=pecas'),
+        ('Em manutenção (campo/bancada)', custodia['em_manutencao'], '/ordens/?custodia=manutencao'),
+        ('Aguardando devolução', custodia['aguardando_devolucao'], '/ordens/?custodia=devolucao'),
+        ('Chamados abertos', calls.count(), '/chamados/'),
+        ('Aguardando autorização', ag_aprov_cnt, '/ordens/?status=AG_APROVACAO'),
+        ('Preventivas vencidas', pp_agg['vencidas'] + pv_agg['vencidas'], '/planejamento/?grupo=PREVENTIVAS_ATRASADAS'),
+        ('Preventivas próximas (30 dias)', pp_agg['proximas'] + pv_agg['proximas'], '/planejamento/?grupo=PREVENTIVAS'),
+    ]
     if role in ['ADMIN', 'GESTOR']:
         from .stock import available_map
         avail_by_id = available_map(today)

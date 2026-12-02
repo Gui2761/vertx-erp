@@ -44,7 +44,14 @@ class ChamadoForm(ChamadoBaseForm):
 
 CompraForm = model_form(m.Compra, ['fornecedor', 'deposito', 'necessidade', 'vencimento', 'previsao_recebimento', 'observacoes'])
 ConhecimentoForm = model_form(m.ArtigoConhecimento, ['titulo', 'fabricante', 'modelo', 'equipamento', 'ordem', 'manual', 'sintoma', 'defeito', 'solucao', 'procedimento', 'observacoes', 'ativo'])
-NecessidadePecaForm = model_form(m.NecessidadePecaOS, ['peca', 'deposito', 'quantidade', 'urgencia', 'observacoes'])
+NecessidadePecaForm = model_form(m.NecessidadePecaOS, ['peca', 'deposito', 'quantidade', 'urgencia', 'previsao_atendimento', 'observacoes'])
+NecessidadePecaBaseForm = NecessidadePecaForm
+class NecessidadePecaForm(NecessidadePecaBaseForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if 'previsao_atendimento' in self.fields:
+            self.fields['previsao_atendimento'].widget = forms.DateInput(attrs={'type': 'date', 'class': 'form-control'}, format='%Y-%m-%d')
+            self.fields['previsao_atendimento'].help_text = 'Previsão de atendimento / disponibilidade da peça (integra com compras).'
 ItemCompraForm = model_form(m.ItemCompra, ['peca', 'quantidade', 'custo_unitario', 'lote', 'fabricacao', 'validade', 'documento_entrada'])
 ItemCompraBaseForm=ItemCompraForm
 class ItemCompraForm(ItemCompraBaseForm):

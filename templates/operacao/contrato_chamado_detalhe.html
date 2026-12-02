@@ -124,15 +124,61 @@
   </div>
   {% endif %}
 
+  {% if can_authorize_os %}
+  <div class="card card-body border-warning mb-3">
+    <h2 class="h5 text-warning-emphasis">Autorização Contratual da Ordem de Serviço</h2>
+    <p class="small text-secondary mb-2">Esta OS aguarda autorização para execução pela assistência técnica ({{ chamado.ordem.get_status_display }}).</p>
+    <form method="post" class="row g-2">
+      {% csrf_token %}
+      <input type="hidden" name="acao" value="autorizar_os">
+      <div class="col-md-9">
+        <input type="text" name="observacao" class="form-control form-control-sm" placeholder="Observação da autorização (opcional)">
+      </div>
+      <div class="col-md-3">
+        <button type="submit" class="btn btn-success btn-sm w-100 fw-semibold">Autorizar Execução da OS</button>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+
   {% if chamado.ordem %}
-  <div class="card card-body mb-3">
-    <div class="d-flex flex-wrap justify-content-between align-items-center mb-2">
-      <h2 class="h5 mb-0">Execução Técnica · {{ chamado.ordem.numero }} ({{ chamado.ordem.get_status_display }})</h2>
+  <div class="card card-body mb-3" data-vx-live-region="contrato-os-live">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+      <div>
+        <h2 class="h5 mb-1">Execução Técnica · {{ chamado.ordem.numero }}</h2>
+        <div class="d-flex flex-wrap gap-1">
+          <span class="badge bg-primary">{{ chamado.ordem.get_status_display }}</span>
+          <span class="badge text-bg-light border text-dark">Atividade: {{ chamado.ordem.get_status_atividade_display }}</span>
+          <span class="badge text-bg-secondary">Equipamento: {{ chamado.ordem.condicao_equipamento_efetiva_display }}</span>
+          {% if chamado.ordem.equipamento_retirado and not chamado.ordem.equipamento_devolvido %}
+            <span class="badge text-bg-warning">Equipamento retirado p/ manutenção</span>
+          {% endif %}
+        </div>
+      </div>
       {% if is_contractor %}<a class="btn btn-outline-secondary btn-sm" href="{% url 'ordens:detalhe' chamado.ordem_id %}">Abrir OS Completa</a>{% endif %}
     </div>
     <p class="small mb-1"><strong>Diagnóstico:</strong> {{ chamado.ordem.diagnostico|default:"-" }}</p>
     <p class="small mb-1"><strong>Serviço Executado:</strong> {{ chamado.ordem.servico_executado|default:"-" }}</p>
-    <p class="small mb-2"><strong>Condição Final:</strong> {{ chamado.ordem.get_condicao_final_display|default:"-" }} · <strong>Materiais:</strong> {{ chamado.ordem.materiais|default:chamado.ordem.pecas|default:"-" }}</p>
+    <p class="small mb-2"><strong>Condição Final:</strong> {{ chamado.ordem.get_condicao_final_display|default:"-" }} · <strong>Previsão:</strong> {{ chamado.ordem.previsao_atendimento|date:"d/m/Y"|default:"-" }}</p>
+    {% if pecas_pendentes %}
+    <div class="alert alert-light border small py-2 mb-2">
+      <strong>Peças aguardando reposição:</strong>
+      <ul class="mb-0 mt-1">
+        {% for p in pecas_pendentes %}
+        <li>{{ p.peca.descricao }} · Qtd: {{ p.quantidade }}{% if p.previsao_atendimento %} · Previsão: {{ p.previsao_atendimento|date:"d/m/Y" }}{% endif %}</li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+    {% if termos %}
+    <div class="d-flex flex-wrap gap-2 mb-2">
+      {% for t in termos %}
+      <a class="btn btn-outline-warning btn-sm" href="{% url 'operacao:contrato_os_termo_pdf' chamado.ordem_id t.pk %}" target="_blank">
+        {{ t.get_tipo_display }} · {{ t.numero_termo }} (PDF)
+      </a>
+      {% endfor %}
+    </div>
+    {% endif %}
     {% if assinaturas %}
     <div class="d-flex flex-wrap gap-2">
       {% for ass in assinaturas %}
@@ -143,7 +189,21 @@
   </div>
   {% endif %}
 
-  <div class="card card-body">
+  <div class="card card-body" data-vx-live-region="contrato-timeline-live">
+    {% if timeline_os %}
+    <h2 class="h5">Histórico Cronológico da OS</h2>
+    <ul class="list-group list-group-flush mb-3">
+      {% for item in timeline_os %}
+      <li class="list-group-item px-0 small">
+        <strong>{{ item.data|date:"d/m/Y H:i" }}</strong> · <span class="badge text-bg-primary">{{ item.titulo }}</span> · {{ item.usuario }}
+        {% if item.status_atividade or item.condicao_equipamento %}
+          <span class="text-secondary">({{ item.status_atividade }} · Equip.: {{ item.condicao_equipamento }})</span>
+        {% endif %}
+        {% if item.observacoes %}<div class="text-secondary mt-1">{{ item.observacoes }}</div>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
     <h2 class="h5">Histórico Imutável do Fluxo</h2>
     <ul class="list-group list-group-flush">
       {% for ev in eventos %}

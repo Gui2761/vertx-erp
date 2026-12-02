@@ -108,12 +108,19 @@ def sincronizar_chamado(user, order):
         return
     mapping = {
         'ABERTA': 'CONVERTIDO',
+        'AUTORIZADA': 'AUTORIZADO',
         'AGENDADA': 'AGENDADO',
-        'DESLOCAMENTO': 'EM_ATENDIMENTO',
+        'DESLOCAMENTO': 'EM_DESLOCAMENTO',
         'EXECUCAO': 'EM_ATENDIMENTO',
         'AG_PECA': 'AG_PECA',
         'AG_CLIENTE': 'AG_CLIENTE',
         'AG_APROVACAO': 'AG_APROVACAO',
+        'EQ_RETIRADO': 'EQ_RETIRADO',
+        'EM_BANCADA': 'EM_BANCADA',
+        'AG_DEVOLUCAO': 'AG_DEVOLUCAO',
+        'ATIVIDADE_CONCLUIDA': 'ATIVIDADE_CONCLUIDA',
+        'EQ_DEVOLVIDO': 'EQ_DEVOLVIDO',
+        'SEM_REPARO': 'SEM_REPARO',
         'AG_ACEITE_UNIDADE': 'AG_ACEITE_UNIDADE',
         'FINALIZADA': 'CONCLUIDO',
         'APROVADA': 'ACEITO_FINALIZADO' if call.aceito_em else 'CONCLUIDO',
@@ -193,16 +200,57 @@ def necessidade_peca(user, pk, form):
     need = form.save(commit=False)
     old = m.NecessidadePecaOS.objects.filter(ordem=order, peca=need.peca, deposito=need.deposito, resolvida_em__isnull=True).first()
     if old:
-        if old.quantidade != need.quantidade or old.urgencia != need.urgencia or old.observacoes != need.observacoes:
+        if (
+            old.quantidade != need.quantidade
+            or old.urgencia != need.urgencia
+            or old.observacoes != need.observacoes
+            or old.previsao_atendimento != need.previsao_atendimento
+        ):
             raise ValidationError('Necessidade já aberta com outros dados; regularize a ocorrência existente.')
         return old
     need.ordem, need.usuario = order, user
     gs.write(need)
-    gs.audit(user, 'OS_PECA_NECESSARIA', need, {'os': order.pk, 'peca': need.peca_id, 'quantidade': str(need.quantidade), 'urgencia': need.urgencia})
-    if order.status == 'EXECUCAO':
-        transicao_os(user, pk, 'aguardar_peca', need.observacoes)
+    gs.audit(
+        user,
+        'OS_PECA_NECESSARIA',
+        need,
+        {
+            'os': order.pk,
+            'peca': need.peca_id,
+            'quantidade': str(need.quantidade),
+            'urgencia': need.urgencia,
+            'previsao_atendimento': need.previsao_atendimento.isoformat() if need.previsao_atendimento else '',
+        },
+    )
+    if need.previsao_atendimento:
+        order.previsao_atendimento = need.previsao_atendimento
+        os_services.salvar_transicao(order)
+    from .os_workflow import transicionar_status
+    previsao_txt = f' · Previsão: {need.previsao_atendimento.strftime("%d/%m/%Y")}' if need.previsao_atendimento else ''
+    obs_peca = f'Peça necessária: {need.peca} ({need.quantidade}){previsao_txt}. {need.observacoes}'.strip()
+    if order.status in ('ABERTA', 'AUTORIZADA', 'AGENDADA', 'DESLOCAMENTO', 'EXECUCAO', 'EM_BANCADA', 'EQ_RETIRADO', 'ATIVIDADE_CONCLUIDA'):
+        transicionar_status(
+            user,
+            pk,
+            target_status='AG_PECA',
+            observacoes=obs_peca,
+            previsao_atendimento=need.previsao_atendimento,
+            exigir_observacao=False,
+            notificar=True,
+        )
     from .notifications import deliver
-    deliver(f'peca-necessaria:{need.pk}', 'Peça necessária para atendimento', f'{order.numero} · {need.peca} · {need.quantidade}', ['ADMIN', 'GESTOR', 'ESTOQUE'], '/estoque/necessidades/')
+    deliver(
+        f'peca-necessaria:{need.pk}',
+        'Peça necessária para atendimento',
+        f'{order.numero} · {need.peca} · {need.quantidade}{previsao_txt}',
+        ['ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'ESTOQUE'],
+        '/estoque/necessidades/',
+        event_type='os.peca_solicitada',
+        ordem_id=order.pk,
+        contrato_id=order.contrato_id,
+        unidade_id=order.unidade_id,
+        priority=need.urgencia,
+    )
     return need
 
 
@@ -224,11 +272,32 @@ def comprar_necessidade(user, pk):
     quantity = max(g.ZERO, quantity - available - pending)
     if not quantity:
         raise ValidationError('Necessidade atendida, reservada ou coberta por estoque válido / compra aprovada pendente. Reserve o saldo ou acompanhe o recebimento.')
-    purchase = m.Compra.objects.create(deposito=need.deposito, fornecedor=need.peca.fornecedor, necessidade=f'Peça para {order.numero}: {need.observacoes}', vencimento=timezone.localdate(), criado_por=user)
+    purchase = m.Compra.objects.create(
+        deposito=need.deposito,
+        fornecedor=need.peca.fornecedor,
+        necessidade=f'Peça para {order.numero}: {need.observacoes}',
+        vencimento=timezone.localdate(),
+        previsao_recebimento=need.previsao_atendimento,
+        criado_por=user,
+    )
     m.ItemCompra.objects.create(compra=purchase, peca=need.peca, quantidade=quantity, custo_unitario=need.peca.custo_aquisicao)
     need.compra = purchase
     gs.write(need)
     gs.audit(user, 'OS_PECA_COMPRA_SOLICITADA', need, {'compra': purchase.pk, 'quantidade': str(quantity)})
+    from .notifications import deliver
+    assigned_user = order.tecnico.usuario if order.tecnico_id and order.tecnico.usuario_id else None
+    deliver(
+        f'peca-compra:{need.pk}:{purchase.pk}',
+        f'Compra gerada para peça da {order.numero}',
+        f'{need.peca} · {quantity} un. · Compra #{purchase.pk}',
+        ['ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'ESTOQUE', 'COMPRAS'],
+        f'/ordens/{order.pk}/',
+        assigned=assigned_user,
+        event_type='os.status_alterado',
+        ordem_id=order.pk,
+        contrato_id=order.contrato_id,
+        unidade_id=order.unidade_id,
+    )
     return purchase
 
 
@@ -406,44 +475,15 @@ def checklist_salvar(user, pk, concluded, observations, answers=None):
 
 @transaction.atomic
 def transicao_os(user, pk, action, reason=''):
-    order = OrdemServico.objects.select_for_update().get(pk=pk)
-    os_services.autorizar(user, order)
-    if action in ['deslocamento','aguardar_peca','aguardar_cliente','aguardar_aprovacao','retomar']:
-        from .contract_workday import link_order
-        link_order(user, order)
-    old = order.status
-    transitions = {'agendar': (['ABERTA'], 'AGENDADA'), 'deslocamento': (['ABERTA', 'AGENDADA'], 'DESLOCAMENTO'), 'aguardar_peca': (['EXECUCAO'], 'AG_PECA'), 'aguardar_aprovacao': (['EXECUCAO'], 'AG_APROVACAO'), 'aguardar_cliente': (['EXECUCAO'], 'AG_CLIENTE'), 'retomar': (['AG_PECA', 'AG_CLIENTE', 'AG_APROVACAO'], 'EXECUCAO'), 'aprovar': (['FINALIZADA'], 'APROVADA'), 'faturar': (['APROVADA'], 'FATURADA')}
-    if action == 'cancelar':
-        os_services.autorizar(user, order, administrativo=True)
-        if old == 'CANCELADA' or not reason.strip():
-            raise ValidationError('Cancelamento exige justificativa e OS não cancelada.')
-        if m.DocumentoFiscal.objects.filter(ordem=order, status='AUTORIZADA').exists():
-            raise ValidationError('Regularize a nota fiscal no provedor antes de cancelar.')
-        from gestao.financial_origin import origin_query
-        for entry in g.Lancamento.objects.select_for_update(of=('self',)).filter(origin_query(ordem=order)).order_by('pk'):
-            if entry.status == 'LIQUIDADO' or entry.pagamentos.exists():
-                raise ValidationError('OS tem recebimento; regularize o financeiro antes de cancelar.')
-            if entry.status != 'CANCELADO':
-                gs.cancelar_lancamento(user, entry.pk, reason)
-        target = 'CANCELADA'
-        from .stock import release
-        for reservation in order.reservas_estoque.filter(status='ATIVA').order_by('peca_id', 'pk'):
-            release(user, reservation.pk, reason)
-    else:
-        if action not in transitions or old not in transitions[action][0]:
-            raise ValidationError('Transição não permitida neste estado.')
-        target = transitions[action][1]
-        if action in ['agendar', 'aprovar', 'faturar']:
-            os_services.autorizar(user, order, administrativo=True)
-        if action == 'agendar' and not order.agendada_para:
-            raise ValidationError('Informe a data/hora agendada ao editar a OS.')
-        if action == 'faturar' and not order.lancamentos.exists() and not g.Orcamento.objects.filter(ordem_convertida=order, lancamentos__isnull=False).exists():
-            raise ValidationError('OS sem conta a receber não pode ser faturada.')
-    order.status = target
-    order.revisao += 1
-    os_services.salvar_transicao(order)
-    os_services.auditar(order, user, 'STATUS_' + target, {'status': {'anterior': old, 'posterior': target}}, reason)
-    return order
+    from .os_workflow import transicionar_status
+    return transicionar_status(
+        user,
+        pk,
+        action=action,
+        observacoes=reason,
+        exigir_observacao=False,
+        notificar=True,
+    )
 
 @transaction.atomic
 def compra_acao(user, pk, action, quotation_id=None):
@@ -554,6 +594,21 @@ def receber_compra(user, pk, lines, request_id, deposito_id=None, recebido_em=No
     gs.audit(user, 'COMPRA_RECEBIMENTO', receipt, {'compra': pk, 'itens': normalized, 'concluida': complete, 'conta': purchase.conta_id})
     from .notifications import deliver
     deliver(f'compra-recebida:{receipt.pk}', 'Compra recebida' if complete else 'Recebimento parcial de compra', str(purchase), ['ADMIN', 'GESTOR', 'ESTOQUE'], f'/compras/{pk}/')
+    for need in m.NecessidadePecaOS.objects.filter(compra=purchase, resolvida_em__isnull=True).select_related('ordem__tecnico__usuario', 'peca'):
+        ord_obj = need.ordem
+        assigned_user = ord_obj.tecnico.usuario if ord_obj.tecnico_id and ord_obj.tecnico.usuario_id else None
+        deliver(
+            f'peca-recebida:{need.pk}:{receipt.pk}',
+            f'Peça recebida para {ord_obj.numero}',
+            f'{need.peca} disponível no estoque após recebimento da compra #{purchase.pk}.',
+            ['ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'ESTOQUE'],
+            f'/ordens/{ord_obj.pk}/',
+            assigned=assigned_user,
+            event_type='os.status_alterado',
+            ordem_id=ord_obj.pk,
+            contrato_id=ord_obj.contrato_id,
+            unidade_id=ord_obj.unidade_id,
+        )
     return receipt
 
 @transaction.atomic

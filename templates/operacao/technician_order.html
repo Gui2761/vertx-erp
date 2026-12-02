@@ -2,10 +2,42 @@
 {% if row.blocked %}
 <h3 class="h5">ATENDIMENTO EXTERNO PROGRAMADO</h3><p>{{ row.destination.municipio }} · {{ row.destination.contrato }}<br>{{ row.destination.resumo }}</p><p>Antes de sair da empresa, inicie a atividade.</p><a class="btn btn-primary" href="{{ row.activity_url }}">INICIAR ATIVIDADE DO DIA</a>
 {% else %}
-<div class="d-flex justify-content-between gap-2"><strong>{{ row.order.numero }}</strong><span class="badge bg-info text-dark">{{ row.order.get_prioridade_display }}</span></div>
-<h3 class="h5 mt-2">{{ row.order.cliente }}</h3><p>{{ row.order.unidade|default:'Sem unidade' }}<br>{{ row.order.equipamento }}</p>
-<p>{{ row.address }}</p><p class="text-muted">{{ row.order.agendada_para|date:'d/m/Y H:i'|default:'Sem horário' }} · {{ row.order.get_status_display }}</p>
-<div class="vx-actions"><a class="btn btn-primary" href="{% url 'ordens:detalhe' row.order.pk %}">Abrir atendimento</a>
-{% if row.order.status == 'ABERTA' or row.order.status == 'AGENDADA' or row.order.status == 'DESLOCAMENTO' %}<a class="btn btn-outline-primary" href="{% url 'ordens:detalhe' row.order.pk %}#atendimento">Iniciar atendimento</a>{% elif row.order.status == 'EXECUCAO' %}<a class="btn btn-outline-primary" href="{% url 'ordens:editar' row.order.pk %}">Diagnóstico / checklist</a><a class="btn btn-outline-primary" href="{% url 'ordens:detalhe' row.order.pk %}#atendimento">Fotos / finalizar</a>{% modulo_permitido 'estoque' as stock_ok %}{% if stock_ok %}<a class="btn btn-outline-primary" href="{% url 'gestao:movimentar' %}?ordem={{ row.order.pk }}">Peças na OS</a>{% endif %}{% endif %}
-{% if row.activity_url %}<a class="btn btn-outline-primary" href="{{ row.activity_url }}">Atividade do dia</a>{% endif %}<a class="btn btn-outline-primary" href="{{ row.route }}" target="_blank" rel="noopener noreferrer">Rota</a></div>
-{% endif %}</article>
+<div class="d-flex justify-content-between align-items-start gap-2">
+  <strong>{{ row.order.numero }}</strong>
+  <div class="d-flex flex-wrap gap-1 justify-content-end">
+    <span class="badge bg-info text-dark">{{ row.order.get_prioridade_display }}</span>
+    <span class="badge bg-primary">{{ row.order.get_status_display }}</span>
+  </div>
+</div>
+<div class="d-flex flex-wrap gap-1 mt-1 mb-2">
+  <span class="badge text-bg-light border text-dark">Atividade: {{ row.order.get_status_atividade_display }}</span>
+  <span class="badge text-bg-secondary">Equip.: {{ row.order.condicao_equipamento_efetiva_display }}</span>
+  {% if row.order.equipamento_retirado and not row.order.equipamento_devolvido %}
+    <span class="badge text-bg-warning">Equipamento retirado</span>
+  {% endif %}
+  {% if row.order.previsao_atendimento %}
+    <span class="badge text-bg-dark">Previsão: {{ row.order.previsao_atendimento|date:'d/m/Y' }}</span>
+  {% endif %}
+</div>
+<h3 class="h5 mt-1">{{ row.order.cliente }}</h3>
+<p class="mb-1">{{ row.order.unidade|default:'Sem unidade' }}<br>{{ row.order.equipamento|default:'Equipamento a confirmar' }}</p>
+<p class="mb-1">{{ row.address }}</p>
+<p class="text-muted small">{{ row.order.agendada_para|date:'d/m/Y H:i'|default:'Sem horário' }}</p>
+<div class="vx-actions flex-wrap">
+  <a class="btn btn-primary" href="{% url 'ordens:detalhe' row.order.pk %}">Abrir atendimento</a>
+  {% if row.order.status == 'ABERTA' or row.order.status == 'AUTORIZADA' or row.order.status == 'AGENDADA' or row.order.status == 'DESLOCAMENTO' %}
+    <a class="btn btn-outline-primary" href="{% url 'ordens:detalhe' row.order.pk %}#atendimento">Iniciar atendimento</a>
+  {% else %}
+    <a class="btn btn-outline-primary" href="{% url 'ordens:editar' row.order.pk %}">Diagnóstico / checklist</a>
+    <a class="btn btn-outline-warning" href="{% url 'ordens:termo_equipamento' row.order.pk 'RETIRADA' %}">Termo Retirada</a>
+    {% if row.order.equipamento_retirado or row.order.status == 'AG_DEVOLUCAO' or row.order.status == 'EM_BANCADA' or row.order.status == 'EQ_RETIRADO' or row.order.status == 'SEM_REPARO' %}
+      <a class="btn btn-outline-success" href="{% url 'ordens:termo_equipamento' row.order.pk 'ENTREGA' %}">Termo Devolução</a>
+    {% endif %}
+    <a class="btn btn-outline-secondary" href="{% url 'operacao:os_necessidade' row.order.pk %}">Peças / Previsão</a>
+    {% modulo_permitido 'estoque' as stock_ok %}{% if stock_ok %}<a class="btn btn-outline-primary" href="{% url 'gestao:movimentar' %}?ordem={{ row.order.pk }}">Peças na OS</a>{% endif %}
+  {% endif %}
+  {% if row.activity_url %}<a class="btn btn-outline-primary" href="{{ row.activity_url }}">Atividade do dia</a>{% endif %}
+  <a class="btn btn-outline-primary" href="{{ row.route }}" target="_blank" rel="noopener noreferrer">Rota</a>
+</div>
+{% endif %}
+</article>

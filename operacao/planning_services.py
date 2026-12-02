@@ -140,7 +140,7 @@ def order_event(row, conflict=None):
             'date': day, 'time': timezone.localtime(reference).strftime('%H:%M') if reference else '',
             'time_origin':'Conclusão' if reference and reference==row.conclusao else 'Agendamento' if scheduled else 'Início' if row.inicio else '',
             'start': scheduled.isoformat() if scheduled else None, 'end': row.agendada_ate.isoformat() if row.agendada_ate else None,
-            'late': late(row), 'unplanned': row.status not in ENCERRADAS+['EXECUCAO'] and (not scheduled or not row.tecnico_id), 'conflicts': sorted(conflict or []),
+            'late': late(row), 'unplanned': row.status not in ENCERRADAS+['EXECUCAO', 'EM_BANCADA'] and (not scheduled or not row.tecnico_id), 'conflicts': sorted(conflict or []),
             'inicio': row.inicio.isoformat() if row.inicio else None, 'conclusao': row.conclusao.isoformat() if row.conclusao else None,
             'abertura_label':timezone.localtime(row.abertura).strftime('%d/%m/%Y %H:%M'), 'prazo_label':timezone.localtime(row.prazo).strftime('%d/%m/%Y %H:%M') if row.prazo else '',
             'prazo': row.prazo.isoformat() if row.prazo else None, 'abertura': row.abertura.isoformat(), 'revisao': row.revisao}
@@ -176,7 +176,7 @@ def call_events(user, television=False):
         require_tv(user)
     else:
         require_planning(user)
-    qs = Chamado.objects.filter(ordem__isnull=True).exclude(status__in=['CANCELADO', 'CONCLUIDO']).select_related('cliente', 'unidade', 'equipamento', 'tecnico', 'contrato')
+    qs = Chamado.objects.filter(ordem__isnull=True).exclude(status__in=['CANCELADO', 'CONCLUIDO', 'REJEITADO_CONTRATO', 'ACEITO_FINALIZADO']).select_related('cliente', 'unidade', 'equipamento', 'tecnico', 'contrato')
     if not television and effective_role(user) == 'TECNICO':
         qs = qs.filter(tecnico__usuario=user)
     events = []

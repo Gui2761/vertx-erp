@@ -175,6 +175,7 @@ urlpatterns = [
     path('contrato-portal/equipamentos/', contract_governance_views.contrato_equipamentos, name='contrato_equipamentos'),
     path('contrato-portal/ordens/<int:pk>/pdf/<int:assinatura_id>/', contract_governance_views.contrato_os_pdf, name='contrato_os_pdf'),
     path('contrato-portal/ordens/<int:pk>/foto/<int:foto_id>/', contract_governance_views.contrato_os_foto, name='contrato_os_foto'),
+    path('contrato-portal/ordens/<int:pk>/termo/<int:termo_id>/pdf/', contract_governance_views.contrato_os_termo_pdf, name='contrato_os_termo_pdf'),
     path('contrato-portal/acessos/', contract_governance_views.contrato_acessos, name='contrato_acessos'),
     path('compras/sugestoes/', views.sugestoes, name='sugestoes'),
     path('documentos/<int:pk>/arquivo/', views.documento_arquivo, name='documento_arquivo'),

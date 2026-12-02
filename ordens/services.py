@@ -4,9 +4,84 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
-from .models import OrdemServico, Auditoria, Localizacao, Foto, Conferencia, Assinatura, Status
+from .models import (
+    OrdemServico,
+    Auditoria,
+    Localizacao,
+    Foto,
+    Conferencia,
+    Assinatura,
+    Status,
+    StatusAtividadeTecnica,
+    STATUS_ENCERRADOS_OS,
+    STATUS_BLOQUEIO_ENCERRAMENTO,
+    AtendimentoOS,
+    HistoricoStatusOS,
+)
 from platform_core.access import require_erp, has_erp_access, effective_role
 from platform_core.context import current_organization
+
+
+def validar_pode_encerrar(ordem):
+    """Regra 7: bloqueia encerramento automático/definitivo com pendências de peça, reparo ou devolução."""
+    if ordem.necessidades_pecas.filter(resolvida_em__isnull=True).exists():
+        raise ValidationError('Não é possível encerrar a OS enquanto houver peças necessárias pendentes.')
+    if ordem.equipamento_retirado and not ordem.equipamento_devolvido:
+        raise ValidationError('Não é possível encerrar a OS com equipamento retirado sem termo de devolução assinado.')
+    if ordem.aguardando_devolucao:
+        raise ValidationError('Não é possível encerrar a OS enquanto o equipamento estiver aguardando devolução.')
+    if ordem.possui_pendencia_reparo:
+        raise ValidationError('Não é possível encerrar a OS enquanto houver pendência de reparo em aberto.')
+    if ordem.status in STATUS_BLOQUEIO_ENCERRAMENTO:
+        raise ValidationError(f'Não é possível encerrar a OS no status "{ordem.get_status_display()}". Regularize as pendências antes de encerrar.')
+
+
+def sincronizar_condicao_equipamento(ordem, condicao):
+    """Atualiza condição operacional do equipamento sem confundir com o status da OS/visita."""
+    if not condicao or not ordem.equipamento_id:
+        return
+    if condicao in ('OK', 'RESTRICAO', 'INOPERANTE', 'DESATIVADO') and ordem.equipamento.situacao_operacional != condicao:
+        eq = ordem.equipamento
+        eq.situacao_operacional = condicao
+        eq.save(update_fields=['situacao_operacional'])
+
+
+def registrar_historico_status(
+    ordem,
+    user,
+    *,
+    status_os_anterior='',
+    status_os_novo='',
+    status_atividade_anterior='',
+    status_atividade_novo='',
+    condicao_equipamento_anterior='',
+    condicao_equipamento_novo='',
+    origem='WEB',
+    observacoes='',
+    atendimento=None,
+    dados_extras=None,
+):
+    from contas.models import Tecnico
+    tech = getattr(ordem, 'tecnico', None)
+    if user and getattr(user, 'is_tecnico', False):
+        user_tech = Tecnico.objects.filter(usuario=user, organization_id=ordem.organization_id).first()
+        if user_tech:
+            tech = user_tech
+    return HistoricoStatusOS.objects.create(
+        ordem=ordem,
+        atendimento=atendimento,
+        usuario=user,
+        tecnico=tech,
+        status_os_anterior=status_os_anterior or '',
+        status_os_novo=status_os_novo or ordem.status,
+        status_atividade_anterior=status_atividade_anterior or '',
+        status_atividade_novo=status_atividade_novo or ordem.status_atividade,
+        condicao_equipamento_anterior=condicao_equipamento_anterior or '',
+        condicao_equipamento_novo=condicao_equipamento_novo or ordem.condicao_equipamento,
+        origem=origem,
+        observacoes=(observacoes or '').strip(),
+        dados_extras=dados_extras or {},
+    )
 
 
 def gestor(user):
@@ -79,6 +154,10 @@ def snapshot(ordem, final=None):
         'organization': {'id': str(ordem.organization.public_id), 'nome': ordem.organization.display_name, 'razao_social': ordem.organization.razao_social, 'cnpj': ordem.organization.cnpj_formatado, 'email': ordem.organization.email, 'telefone': ordem.organization.telefone, 'details': ordem.organization.document_details, 'logo_key': ordem.organization.logo_key},
         'numero': ordem.numero, 'codigo': str(ordem.codigo), 'ciclo': ordem.ciclo, 'pdf_modelo': 2,
         'status': 'Finalizada' if final else ordem.get_status_display(),
+        'status_atividade': ordem.get_status_atividade_display(),
+        'condicao_equipamento': ordem.condicao_equipamento_efetiva_display,
+        'equipamento_retirado': bool(ordem.equipamento_retirado),
+        'equipamento_devolvido': bool(ordem.equipamento_devolvido),
         'setor': (equipamento.setor if equipamento else '') or (unidade.setor if unidade else ''),
         'responsavel': unidade.responsavel_local if unidade and unidade.responsavel_local else cliente.responsavel,
         'condicao_final': ordem.get_condicao_final_display() if ordem.condicao_final else 'Não registrada no atendimento',
@@ -186,6 +265,17 @@ def criar(user, form):
     ordem.save()
     salvar_equipe(user, ordem, form.cleaned_data.get('auxiliares', []))
     aplicar_modelo_checklist(ordem)
+    registrar_historico_status(
+        ordem,
+        user,
+        status_os_anterior='',
+        status_os_novo=ordem.status,
+        status_atividade_anterior='',
+        status_atividade_novo=ordem.status_atividade,
+        condicao_equipamento_novo=ordem.condicao_equipamento or ordem.condicao_final,
+        origem='WEB',
+        observacoes='Abertura da Ordem de Serviço.',
+    )
     auditar(ordem, user, 'CRIACAO', snapshot(ordem))
     return ordem
 
@@ -253,8 +343,29 @@ def editar(user, pk, data):
         raise ValidationError('A OS mudou em outra sessão. Recarregue antes de editar.')
     if gestor(user):
         validate_conflicts(user,ordem, auxiliary_ids=[tech.pk for tech in form.cleaned_data.get('auxiliares', [])])
+    cond_antes = before.get('condicao_equipamento', '')
+    cond_final_antes = ordem.condicao_final
     ordem.revisao += 1
     form.save()
+    if not ordem.condicao_equipamento and ordem.condicao_final:
+        ordem.condicao_equipamento = ordem.condicao_final
+        ordem.save(update_fields=['condicao_equipamento'])
+    if ordem.condicao_equipamento and ordem.condicao_equipamento != cond_antes:
+        sincronizar_condicao_equipamento(ordem, ordem.condicao_equipamento)
+        registrar_historico_status(
+            ordem,
+            user,
+            status_os_anterior=ordem.status,
+            status_os_novo=ordem.status,
+            status_atividade_anterior=ordem.status_atividade,
+            status_atividade_novo=ordem.status_atividade,
+            condicao_equipamento_anterior=cond_antes,
+            condicao_equipamento_novo=ordem.condicao_equipamento,
+            origem='PWA_TECNICO' if effective_role(user) == 'TECNICO' else 'WEB',
+            observacoes='Atualização da condição operacional do equipamento no atendimento.',
+        )
+    elif cond_final_antes != ordem.condicao_final and ordem.condicao_final:
+        sincronizar_condicao_equipamento(ordem, ordem.condicao_final)
     if 'auxiliares' in form.cleaned_data:
         salvar_equipe(user, ordem, form.cleaned_data['auxiliares'])
     aplicar_modelo_checklist(ordem)
@@ -273,22 +384,78 @@ def registrar_geo(ordem, user, evento, data):
 
 
 @transaction.atomic
-def iniciar(user, pk, data):
+def iniciar(user, pk, data, *, origem='WEB', observacoes=''):
     ordem = OrdemServico.objects.select_for_update().get(pk=pk)
     autorizar(user, ordem)
     from operacao.contract_workday import link_order
     link_order(user, ordem)
-    if ordem.status not in [Status.ABERTA, Status.AGENDADA, Status.DESLOCAMENTO]:
-        raise ValidationError('Somente uma OS aberta pode iniciar atendimento.')
+    allowed_start = [
+        Status.ABERTA,
+        Status.AUTORIZADA,
+        Status.AGENDADA,
+        Status.DESLOCAMENTO,
+        Status.ATIVIDADE_CONCLUIDA,
+        Status.AG_PECA,
+        Status.AG_APROVACAO,
+        Status.AG_CLIENTE,
+        Status.EQ_RETIRADO,
+        Status.EM_BANCADA,
+        Status.AG_DEVOLUCAO,
+        Status.EQ_DEVOLVIDO,
+        Status.SEM_REPARO,
+    ]
+    if ordem.status not in allowed_start:
+        raise ValidationError('Somente uma OS em aberto ou pendente pode iniciar/retomar atendimento.')
     if not ordem.tecnico_id:
         raise ValidationError('Atribua um técnico antes de iniciar o atendimento.')
     old = ordem.status
-    ordem.inicio = timezone.now()
+    old_atividade = ordem.status_atividade
+    if not ordem.inicio:
+        ordem.inicio = timezone.now()
     ordem.status = Status.EXECUCAO
+    ordem.status_atividade = StatusAtividadeTecnica.EM_ATENDIMENTO
     ordem.revisao += 1
-    registrar_geo(ordem, user, 'INICIO', data)
+    if not Localizacao.objects.filter(ordem=ordem, ciclo=ordem.ciclo, evento='INICIO').exists():
+        registrar_geo(ordem, user, 'INICIO', data)
+    active_visit = ordem.atendimentos.exclude(status_atividade__in=[StatusAtividadeTecnica.ATIVIDADE_CONCLUIDA, StatusAtividadeTecnica.CANCELADA]).order_by('-sequencia').first()
+    if not active_visit:
+        next_seq = (ordem.atendimentos.order_by('-sequencia').values_list('sequencia', flat=True).first() or 0) + 1
+        active_visit = AtendimentoOS.objects.create(
+            organization=ordem.organization,
+            ordem=ordem,
+            sequencia=next_seq,
+            ciclo=ordem.ciclo,
+            tecnico=ordem.tecnico,
+            usuario_responsavel=user,
+            tipo_visita='RETORNO' if next_seq > 1 else 'CAMPO',
+            status_atividade=StatusAtividadeTecnica.EM_ATENDIMENTO,
+            condicao_equipamento_momento=ordem.condicao_equipamento,
+            status_os_resultante=Status.EXECUCAO,
+            observacoes=observacoes or ('Novo atendimento iniciado.' if next_seq > 1 else 'Atendimento iniciado em campo.'),
+            geo_resultado=data.get('resultado', ''),
+            latitude=data.get('latitude'),
+            longitude=data.get('longitude'),
+            precisao=data.get('precisao'),
+        )
+    else:
+        active_visit.status_atividade = StatusAtividadeTecnica.EM_ATENDIMENTO
+        active_visit.status_os_resultante = Status.EXECUCAO
+        active_visit.save(update_fields=['status_atividade', 'status_os_resultante'])
     salvar_transicao(ordem)
-    auditar(ordem, user, 'INICIO', {'inicio': datahora(ordem.inicio), 'status': {'anterior': old, 'posterior': Status.EXECUCAO}})
+    registrar_historico_status(
+        ordem,
+        user,
+        status_os_anterior=old,
+        status_os_novo=Status.EXECUCAO,
+        status_atividade_anterior=old_atividade,
+        status_atividade_novo=StatusAtividadeTecnica.EM_ATENDIMENTO,
+        condicao_equipamento_anterior=ordem.condicao_equipamento,
+        condicao_equipamento_novo=ordem.condicao_equipamento,
+        origem='PWA_TECNICO' if effective_role(user) == 'TECNICO' else origem,
+        observacoes=observacoes or 'Atendimento técnico iniciado.',
+        atendimento=active_visit,
+    )
+    auditar(ordem, user, 'INICIO', {'inicio': datahora(ordem.inicio), 'status': {'anterior': old, 'posterior': Status.EXECUCAO}, 'visita': active_visit.sequencia}, observacoes)
     return ordem
 
 
@@ -298,8 +465,8 @@ def adicionar_foto(user, pk, data):
     autorizar(user, ordem)
     from operacao.contract_workday import link_order
     link_order(user, ordem)
-    if ordem.status != Status.EXECUCAO:
-        raise ValidationError('Fotos só podem ser adicionadas durante o atendimento.')
+    if ordem.status in STATUS_ENCERRADOS_OS:
+        raise ValidationError('OS encerrada não permite anexar novas fotos.')
     arquivo = data['arquivo']
     from platform_core.saas_services import verificar_limite
     verificar_limite(ordem.organization, 'armazenamento_mb', incremento=arquivo.size)
@@ -318,8 +485,10 @@ def preparar(user, pk, data):
     autorizar(user, ordem)
     from operacao.contract_workday import link_order
     link_order(user, ordem)
-    if ordem.status != Status.EXECUCAO or not ordem.diagnostico.strip() or not ordem.servico_executado.strip():
-        raise ValidationError('Registre diagnóstico e serviço executado durante o atendimento antes da conferência.')
+    validar_pode_encerrar(ordem)
+    allowed_prepare = [Status.EXECUCAO, Status.ATIVIDADE_CONCLUIDA, Status.EQ_DEVOLVIDO, Status.SEM_REPARO]
+    if ordem.status not in allowed_prepare or not ordem.diagnostico.strip() or not ordem.servico_executado.strip():
+        raise ValidationError('Registre diagnóstico e serviço executado sem pendências abertas antes da conferência.')
     from operacao.services import validar_respostas_checklist
     validar_respostas_checklist(ordem)
     if any(row.get('obrigatorio') and not row.get('concluido') for row in ordem.checklist):
@@ -336,8 +505,10 @@ def finalizar(user, pk, conferencia_id, data):
     autorizar(user, ordem)
     from operacao.contract_workday import link_order
     link_order(user, ordem)
+    validar_pode_encerrar(ordem)
     conferencia = Conferencia.objects.get(pk=conferencia_id, ordem=ordem, usuario=user)
-    if ordem.status != Status.EXECUCAO or conferencia.ciclo != ordem.ciclo or conferencia.revisao != ordem.revisao:
+    allowed_finish = [Status.EXECUCAO, Status.ATIVIDADE_CONCLUIDA, Status.EQ_DEVOLVIDO, Status.SEM_REPARO]
+    if ordem.status not in allowed_finish or conferencia.ciclo != ordem.ciclo or conferencia.revisao != ordem.revisao:
         raise ValidationError('OS alterada ou finalizada. Faça uma nova conferência.')
     if timezone.now() - conferencia.criado_em > timezone.timedelta(minutes=30):
         raise ValidationError('Conferência expirada. Solicite novamente a localização e confira os dados.')
@@ -348,15 +519,41 @@ def finalizar(user, pk, conferencia_id, data):
     cfg=config(ordem)
     if cfg and cfg.exigir_inicio and not tecnico_image:
         raise ValidationError('Colete também a assinatura técnica para concluir a OS deste contrato.')
-    if cfg and cfg.exigir_inicio and not ordem.condicao_final:
+    if cfg and cfg.exigir_inicio and not (ordem.condicao_final or ordem.condicao_equipamento):
         raise ValidationError('Registre a condição final do equipamento antes de concluir esta OS contratual.')
+    old_status = ordem.status
+    old_atividade = ordem.status_atividade
+    old_cond = ordem.condicao_equipamento
+    if not ordem.condicao_equipamento and ordem.condicao_final:
+        ordem.condicao_equipamento = ordem.condicao_final
     assinatura = Assinatura.objects.create(ordem=ordem, conferencia=conferencia, ciclo=ordem.ciclo, nome=data['nome'], cargo=data['cargo'], imagem=data['imagem'], imagem_sha256=hashlib.sha256(base64.b64decode(data['imagem'])).hexdigest(), usuario=user, imagem_tecnico=tecnico_image, imagem_tecnico_sha256=hashlib.sha256(base64.b64decode(tecnico_image)).hexdigest() if tecnico_image else '')
     ordem.conclusao = conferencia.localizacao_final.registrado_em
     ordem.status = Status.FINALIZADA
+    ordem.status_atividade = StatusAtividadeTecnica.ATIVIDADE_CONCLUIDA
     ordem.revisao += 1
     salvar_transicao(ordem)
+    for atendimento in ordem.atendimentos.exclude(status_atividade__in=[StatusAtividadeTecnica.ATIVIDADE_CONCLUIDA, StatusAtividadeTecnica.CANCELADA]):
+        atendimento.status_atividade = StatusAtividadeTecnica.ATIVIDADE_CONCLUIDA
+        atendimento.concluido_em = atendimento.concluido_em or ordem.conclusao
+        atendimento.status_os_resultante = Status.FINALIZADA
+        atendimento.manter_os_aberta = False
+        atendimento.save(update_fields=['status_atividade', 'concluido_em', 'status_os_resultante', 'manter_os_aberta'])
+    if ordem.condicao_equipamento:
+        sincronizar_condicao_equipamento(ordem, ordem.condicao_equipamento)
+    registrar_historico_status(
+        ordem,
+        user,
+        status_os_anterior=old_status,
+        status_os_novo=Status.FINALIZADA,
+        status_atividade_anterior=old_atividade,
+        status_atividade_novo=StatusAtividadeTecnica.ATIVIDADE_CONCLUIDA,
+        condicao_equipamento_anterior=old_cond,
+        condicao_equipamento_novo=ordem.condicao_equipamento,
+        origem='PWA_TECNICO' if effective_role(user) == 'TECNICO' else 'WEB',
+        observacoes=f'OS concluída e assinada por {data["nome"]} ({data["cargo"]}).',
+    )
     auditar(ordem, user, 'ASSINATURA', {'assinatura': assinatura.pk, 'conferencia_sha256': conferencia.digest, 'imagem_sha256': assinatura.imagem_sha256})
-    auditar(ordem, user, 'FINALIZACAO', {'status': {'anterior': Status.EXECUCAO, 'posterior': Status.FINALIZADA}, 'conclusao': datahora(ordem.conclusao)})
+    auditar(ordem, user, 'FINALIZACAO', {'status': {'anterior': old_status, 'posterior': Status.FINALIZADA}, 'conclusao': datahora(ordem.conclusao)})
     from gestao.services import gerar_da_os
     gerar_da_os(user, ordem)
     from operacao.models import PreventivaProgramada
@@ -384,7 +581,9 @@ def reabrir(user, pk, motivo):
     if ordem.status not in ['FINALIZADA', 'APROVADA', 'FATURADA']:
         raise ValidationError('Somente OS finalizada pode ser reaberta.')
     before = {'status': ordem.status, 'inicio': datahora(ordem.inicio), 'conclusao': datahora(ordem.conclusao), 'ciclo': ordem.ciclo}
+    old_atividade = ordem.status_atividade
     ordem.status = Status.ABERTA
+    ordem.status_atividade = StatusAtividadeTecnica.NAO_INICIADA
     ordem.inicio = ordem.conclusao = None
     ordem.ciclo += 1
     for row in ordem.checklist:
@@ -392,6 +591,18 @@ def reabrir(user, pk, motivo):
         row.pop('resposta', None)
     ordem.revisao += 1
     salvar_transicao(ordem)
+    registrar_historico_status(
+        ordem,
+        user,
+        status_os_anterior=before['status'],
+        status_os_novo=Status.ABERTA,
+        status_atividade_anterior=old_atividade,
+        status_atividade_novo=StatusAtividadeTecnica.NAO_INICIADA,
+        condicao_equipamento_anterior=ordem.condicao_equipamento,
+        condicao_equipamento_novo=ordem.condicao_equipamento,
+        origem='WEB',
+        observacoes=f'Reabertura da OS: {motivo}',
+    )
     after = {'status': ordem.status, 'inicio': '', 'conclusao': '', 'ciclo': ordem.ciclo}
     auditar(ordem, user, 'REABERTURA', {k: {'anterior': before[k], 'posterior': after[k]} for k in before}, motivo)
     return ordem

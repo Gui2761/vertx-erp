@@ -134,8 +134,8 @@ def context(request, form, orders):
         comp_prev=Count('pk', filter=Q(status__in=['FINALIZADA','APROVADA','FATURADA'], conclusao__date__range=(start,end), tipo_atendimento='PREVENTIVA')),
         comp_corr=Count('pk', filter=Q(status__in=['FINALIZADA','APROVADA','FATURADA'], conclusao__date__range=(start,end), tipo_atendimento='CORRETIVA')),
         comp_total=Count('pk', filter=Q(status__in=['FINALIZADA','APROVADA','FATURADA'], conclusao__date__range=(start,end))),
-        abertas=Count('pk', filter=Q(status__in=['ABERTA','AGENDADA'])),
-        andamento=Count('pk', filter=Q(status__in=['EXECUCAO','AG_PECA','AG_CLIENTE'])),
+        abertas=Count('pk', filter=Q(status__in=['ABERTA','AUTORIZADA','AGENDADA'])),
+        andamento=Count('pk', filter=Q(status__in=['EXECUCAO','DESLOCAMENTO','AG_PECA','AG_CLIENTE','AG_APROVACAO','EQ_RETIRADO','EM_BANCADA','AG_DEVOLUCAO','ATIVIDADE_CONCLUIDA','EQ_DEVOLVIDO','SEM_REPARO','AG_ACEITE_UNIDADE'])),
         atrasadas=Count('pk', filter=Q(prazo__lt=timezone.now()) & ~Q(status__in=m.ENCERRADAS)),
     )
     ctx['assistance_completed']={'preventivas':os_agg['comp_prev'],'corretivas':os_agg['comp_corr'],'total':os_agg['comp_total']}

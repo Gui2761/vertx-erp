@@ -1,0 +1,86 @@
+{% extends 'base.html' %}{% load static %}
+{% block title %}{{ titulo }} · {{ ordem.numero }}{% endblock %}
+{% block content %}
+<main class="container py-3" style="max-width: 920px;">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+      <span class="badge {% if tipo == 'RETIRADA' %}text-bg-warning{% else %}text-bg-success{% endif %} mb-1">{{ titulo }}</span>
+      <h1 class="h3 mb-0">{{ ordem.numero }} · {{ ordem.cliente }}</h1>
+      <p class="small text-secondary mb-0">Unidade: {{ ordem.unidade|default:'Sem unidade' }}</p>
+    </div>
+    <a class="btn btn-outline-secondary btn-sm" href="{% url 'ordens:detalhe' ordem.pk %}">Voltar à OS</a>
+  </div>
+
+  {% if retirada_anterior and tipo == 'ENTREGA' %}
+  <div class="alert alert-info small">
+    <strong>Referência da retirada original ({{ retirada_anterior.numero_termo }}):</strong>
+    Patrimônio: {{ retirada_anterior.patrimonio|default:'-' }} · Série: {{ retirada_anterior.numero_serie|default:'-' }} ·
+    Acessórios levados: {{ retirada_anterior.acessorios|default:'Nenhum informado' }}
+  </div>
+  {% endif %}
+
+  <form id="termo-sign-form" method="post" enctype="multipart/form-data" class="card card-body shadow-sm">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    {{ form.assinatura_responsavel }}
+    {{ form.assinatura_tecnico }}
+
+    <h2 class="h5 border-bottom pb-2 mb-3">1. Dados do Equipamento, Patrimônio e Conservação</h2>
+    <div class="row g-3 mb-3">
+      <div class="col-md-6">{{ form.equipamento_nome.label_tag }}{{ form.equipamento_nome }}{{ form.equipamento_nome.errors }}</div>
+      <div class="col-md-3">{{ form.patrimonio.label_tag }}{{ form.patrimonio }}{{ form.patrimonio.errors }}</div>
+      <div class="col-md-3">{{ form.numero_serie.label_tag }}{{ form.numero_serie }}{{ form.numero_serie.errors }}</div>
+      <div class="col-md-6">{{ form.marca_modelo.label_tag }}{{ form.marca_modelo }}{{ form.marca_modelo.errors }}</div>
+      <div class="col-md-3">{{ form.estado_geral.label_tag }}{{ form.estado_geral }}{{ form.estado_geral.errors }}</div>
+      <div class="col-md-3">{{ form.condicao_equipamento.label_tag }}{{ form.condicao_equipamento }}{{ form.condicao_equipamento.errors }}</div>
+      <div class="col-md-6">{{ form.destino_manutencao.label_tag }}{{ form.destino_manutencao }}{{ form.destino_manutencao.errors }}</div>
+      <div class="col-md-6">{{ form.acessorios.label_tag }}{{ form.acessorios }}{{ form.acessorios.errors }}</div>
+      <div class="col-12">{{ form.estado_conservacao.label_tag }}{{ form.estado_conservacao }}{{ form.estado_conservacao.errors }}</div>
+      <div class="col-12">{{ form.motivo_ou_observacoes.label_tag }}{{ form.motivo_ou_observacoes }}{{ form.motivo_ou_observacoes.errors }}</div>
+    </div>
+
+    <h2 class="h5 border-bottom pb-2 mb-3">2. Fotos Vinculadas ao Termo PDF</h2>
+    <div class="row g-3 mb-3">
+      {% if form.fotos_selecionadas.field.choices %}
+      <div class="col-12">
+        <label class="form-label fw-semibold">{{ form.fotos_selecionadas.label }}</label>
+        <div class="d-flex flex-column gap-1 small">{{ form.fotos_selecionadas }}</div>
+      </div>
+      {% endif %}
+      <div class="col-md-6">{{ form.nova_foto.label_tag }}{{ form.nova_foto }}{{ form.nova_foto.errors }}</div>
+      <div class="col-md-6">{{ form.nova_foto_descricao.label_tag }}{{ form.nova_foto_descricao }}{{ form.nova_foto_descricao.errors }}</div>
+    </div>
+
+    <h2 class="h5 border-bottom pb-2 mb-3">3. Responsável pela Unidade e Assinaturas</h2>
+    <div class="row g-3 mb-3">
+      <div class="col-md-5">{{ form.responsavel_nome.label_tag }}{{ form.responsavel_nome }}{{ form.responsavel_nome.errors }}</div>
+      <div class="col-md-4">{{ form.responsavel_cargo.label_tag }}{{ form.responsavel_cargo }}{{ form.responsavel_cargo.errors }}</div>
+      <div class="col-md-3">{{ form.responsavel_documento.label_tag }}{{ form.responsavel_documento }}{{ form.responsavel_documento.errors }}</div>
+    </div>
+
+    <div class="mb-3">
+      <label class="form-label fw-semibold">Assinatura do responsável pela unidade *</label>
+      <div><canvas id="signature-canvas" class="os-canvas border rounded bg-white w-100" width="680" height="210" style="max-width:680px; touch-action:none;"></canvas></div>
+      <p id="signature-message" class="small text-muted mb-1"></p>
+      <button type="button" id="clear-signature" class="btn btn-outline-secondary btn-sm">Limpar assinatura do responsável</button>
+    </div>
+
+    <div class="mb-3">
+      <label class="form-label fw-semibold">Assinatura do técnico {% if exigir_tecnico %}*(obrigatória neste contrato){% else %}(opcional){% endif %}</label>
+      <div><canvas id="technician-signature-canvas" class="os-canvas border rounded bg-white w-100" width="680" height="210" style="max-width:680px; touch-action:none;"></canvas></div>
+      <button type="button" id="clear-technician-signature" class="btn btn-outline-secondary btn-sm mt-1">Limpar assinatura do técnico</button>
+    </div>
+
+    <div class="form-check mb-3">
+      {{ form.concluir_atividade_apos_termo }}
+      <label class="form-check-label" for="{{ form.concluir_atividade_apos_termo.id_for_label }}">{{ form.concluir_atividade_apos_termo.label }}</label>
+    </div>
+
+    <div class="d-flex flex-wrap gap-2">
+      <button type="submit" id="confirm-signature" class="btn btn-primary fw-semibold">Emitir Termo PDF Assinado e Registrar Status</button>
+      <a href="{% url 'ordens:detalhe' ordem.pk %}" class="btn btn-outline-secondary">Cancelar</a>
+    </div>
+  </form>
+</main>
+<script src="{% static 'ordens/assinatura.js' %}" defer></script>
+{% endblock %}

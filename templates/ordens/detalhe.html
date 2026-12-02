@@ -1,41 +1,263 @@
-{% extends 'base.html' %}{% load static modulos_erp %}
+{% extends 'base.html' %}{% load static modulos_erp ordens_format %}
 {% block title %}{{ ordem.numero }}{% endblock %}
-{% block content %}<main class="os-page"><div class="os-actions mb-3"><h1>{{ ordem.numero }}</h1><span>{{ ordem.get_status_display }}</span><a class="btn btn-outline-secondary" href="{% url 'ordens:lista' %}">Voltar</a><a class="btn btn-outline-info" href="{% url 'operacao:mobile_qr' %}"><i class="bi bi-qr-code-scan me-1"></i> Ler QR Equipamento</a>{% if ordem.status != 'FINALIZADA' and ordem.status != 'APROVADA' and ordem.status != 'FATURADA' and ordem.status != 'CANCELADA' %}<a class="btn btn-outline-primary" href="{% url 'ordens:editar' ordem.pk %}">Editar atendimento</a>{% endif %}</div>
-{% include 'ordens/resumo.html' %}{% include 'operacao/os_extras.html' %}
-{% if gestor and ordem.equipamento_vinculo_pendente or gestor and not ordem.equipamento_id %}
-<section class="card card-body border-warning my-3">
-  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
-    <strong class="text-warning-emphasis"><i class="bi bi-link-45deg me-1"></i>Vínculo pendente entre Equipamento e Unidade (UBS/Hospital)</strong>
-    <span class="badge text-bg-warning">Regularização posterior</span>
-  </div>
-  <form method="post" action="{% url 'ordens:regularizar_vinculo' ordem.pk %}" class="row g-2 align-items-end">
-    {% csrf_token %}
-    <div class="col-md-6">
-      <label class="form-label small mb-1">Equipamento do cliente</label>
-      <select name="equipamento_id" class="form-select form-select-sm" required>
-        <option value="">Selecione o equipamento...</option>
-        {% for eq in equipamentos_regularizacao %}
-        <option value="{{ eq.pk }}" {% if ordem.equipamento_id == eq.pk %}selected{% endif %}>{{ eq.nome }}{% if not eq.unidade_id %} (Sem vínculo prévio){% endif %}</option>
-        {% endfor %}
-      </select>
+{% block content %}
+<main class="os-page">
+  <div data-vx-live-region="os-status-card" class="mb-3">
+    <div class="os-actions mb-2 flex-wrap gap-2">
+      <h1 class="mb-0">{{ ordem.numero }}</h1>
+      <span class="badge bg-primary fs-6">{{ ordem.get_status_display }}</span>
+      <span class="badge text-bg-light border text-dark">Atividade técnica: {{ ordem.get_status_atividade_display }}</span>
+      <span class="badge text-bg-secondary">Condição do equipamento: {{ ordem.condicao_equipamento_efetiva_display }}</span>
+      {% if ordem.equipamento_retirado and not ordem.equipamento_devolvido %}
+        <span class="badge text-bg-warning">Equipamento retirado / em custódia</span>
+      {% endif %}
+      {% if ordem.em_manutencao_bancada %}
+        <span class="badge text-bg-info">Em bancada</span>
+      {% endif %}
+      {% if ordem.aguardando_devolucao %}
+        <span class="badge text-bg-danger">Aguardando devolução</span>
+      {% endif %}
+      {% if ordem.previsao_atendimento %}
+        <span class="badge text-bg-dark">Previsão: {{ ordem.previsao_atendimento|date:'d/m/Y' }}</span>
+      {% endif %}
+      <a class="btn btn-outline-secondary btn-sm ms-auto" href="{% url 'ordens:lista' %}">Voltar</a>
+      <a class="btn btn-outline-info btn-sm" href="{% url 'operacao:mobile_qr' %}"><i class="bi bi-qr-code-scan me-1"></i> Ler QR Equipamento</a>
+      {% if not os_encerrada %}
+        <a class="btn btn-outline-primary btn-sm" href="{% url 'ordens:editar' ordem.pk %}">Editar atendimento</a>
+      {% endif %}
     </div>
-    <div class="col-md-3">
-      <div class="form-check mb-1">
-        <input class="form-check-input" type="checkbox" name="vincular_unidade" value="1" id="chkRegVinc" checked>
-        <label class="form-check-label small" for="chkRegVinc">Vincular equipamento à unidade da OS</label>
+
+    {% if bloqueio_encerramento and not os_encerrada %}
+    <div class="alert alert-warning py-2 px-3 small mb-0">
+      <strong>Encerramento automático bloqueado por pendência:</strong> {{ bloqueio_encerramento }}
+    </div>
+    {% endif %}
+  </div>
+
+  {% include 'ordens/resumo.html' %}
+  {% include 'operacao/os_extras.html' %}
+
+  {% if not os_encerrada %}
+  <section class="card card-body my-3 shadow-sm border-primary">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+      <h2 class="h5 mb-0 text-primary">Fluxo de Status, Atividade Técnica e Custódia do Equipamento</h2>
+      <div class="d-flex flex-wrap gap-2">
+        <a class="btn btn-warning btn-sm fw-semibold" href="{% url 'ordens:termo_equipamento' ordem.pk 'RETIRADA' %}">
+          Emitir Termo de Retirada (PDF)
+        </a>
+        <a class="btn btn-success btn-sm fw-semibold" href="{% url 'ordens:termo_equipamento' ordem.pk 'ENTREGA' %}">
+          Emitir Termo de Entrega / Devolução (PDF)
+        </a>
       </div>
     </div>
-    <div class="col-md-3 text-end">
-      <button type="submit" class="btn btn-warning btn-sm fw-semibold">Regularizar vínculo</button>
+
+    <form method="post" action="{% url 'ordens:transicionar' ordem.pk %}" class="row g-2 mb-3">
+      {% csrf_token %}
+      <div class="col-md-4">{{ transicao_form.status_os.label_tag }}{{ transicao_form.status_os }}</div>
+      <div class="col-md-3">{{ transicao_form.status_atividade.label_tag }}{{ transicao_form.status_atividade }}</div>
+      <div class="col-md-3">{{ transicao_form.condicao_equipamento.label_tag }}{{ transicao_form.condicao_equipamento }}</div>
+      <div class="col-md-2">{{ transicao_form.previsao_atendimento.label_tag }}{{ transicao_form.previsao_atendimento }}</div>
+      <div class="col-12">{{ transicao_form.observacoes.label_tag }}{{ transicao_form.observacoes }}</div>
+      <div class="col-md-8 d-flex align-items-center">
+        <div class="form-check">
+          {{ transicao_form.possui_pendencia_reparo }}
+          <label class="form-check-label small" for="{{ transicao_form.possui_pendencia_reparo.id_for_label }}">{{ transicao_form.possui_pendencia_reparo.label }}</label>
+        </div>
+      </div>
+      <div class="col-md-4 text-end">
+        <button type="submit" class="btn btn-primary btn-sm fw-semibold w-100">Registrar Alteração de Status</button>
+      </div>
+    </form>
+
+    <div class="row g-3">
+      <div class="col-lg-6">
+        <details class="border rounded p-2 bg-light">
+          <summary class="fw-semibold text-success">Concluir Atividade Técnica (mantém a OS aberta)</summary>
+          <form method="post" action="{% url 'ordens:concluir_atividade' ordem.pk %}" class="mt-2 d-grid gap-2">
+            {% csrf_token %}
+            {{ concluir_form.as_p }}
+            <button type="submit" class="btn btn-success btn-sm fw-semibold">Concluir Atividade Técnica (Sem Encerrar OS)</button>
+          </form>
+        </details>
+      </div>
+      <div class="col-lg-6">
+        <details class="border rounded p-2 bg-light">
+          <summary class="fw-semibold text-primary">Iniciar Novo Atendimento / Nova Visita na Mesma OS</summary>
+          <form method="post" action="{% url 'ordens:nova_visita' ordem.pk %}" class="mt-2 d-grid gap-2">
+            {% csrf_token %}
+            {{ visita_form.as_p }}
+            <button type="submit" class="btn btn-outline-primary btn-sm fw-semibold">Iniciar Nova Visita / Atendimento</button>
+          </form>
+        </details>
+      </div>
     </div>
-  </form>
-</section>
-{% endif %}
-{% modulo_permitido 'estoque' as estoque_permitido %}{% if estoque_permitido and ordem.status != 'FINALIZADA' and ordem.status != 'APROVADA' and ordem.status != 'FATURADA' and ordem.status != 'CANCELADA' %}<a class="btn btn-outline-primary mb-3" href="{% url 'gestao:movimentar' %}?ordem={{ ordem.pk }}">Registrar utilização / devolução de peça</a>{% endif %}
-<div id="atendimento"></div>{% if ordem.tecnico_id %}{% if ordem.status == 'ABERTA' or ordem.status == 'AGENDADA' or ordem.status == 'DESLOCAMENTO' %}{% url 'ordens:iniciar' ordem.pk as action %}{% include 'ordens/geo_form.html' with label='Iniciar atendimento' %}{% endif %}{% else %}<p class="alert alert-info">Atribua um técnico no planejamento antes de iniciar.</p>{% endif %}
-{% if ordem.status == 'EXECUCAO' %}<section class="card card-body mb-3"><h2 class="h4">Adicionar foto</h2><form method="post" enctype="multipart/form-data" action="{% url 'ordens:foto_adicionar' ordem.pk %}">{% csrf_token %}{{ foto_form.as_p }}<button class="btn btn-outline-primary">Adicionar foto</button></form></section>{% url 'ordens:preparar' ordem.pk as action %}{% include 'ordens/geo_form.html' with label='Conferir e finalizar atendimento' %}{% endif %}
-{% if assinatura %}<section class="card card-body my-3"><h2 class="h4">Responsável pelo recebimento</h2><p>{{ assinatura.nome }} · {{ assinatura.cargo }}<br>{{ assinatura.assinado_em }}</p><img class="os-signature" src="{% url 'ordens:assinatura_imagem' ordem.pk assinatura.pk %}" alt="Assinatura do responsável"><a class="btn btn-primary" href="{% url 'ordens:pdf' ordem.pk assinatura.pk %}">Gerar PDF da OS</a></section>{% endif %}
-{% if gestor and ordem.status == 'FINALIZADA' or gestor and ordem.status == 'APROVADA' or gestor and ordem.status == 'FATURADA' %}<section class="card card-body my-3"><h2 class="h4">Reabertura administrativa</h2><p>A versão assinada será preservada. A justificativa ficará registrada no histórico.</p><form method="post" action="{% url 'ordens:reabrir' ordem.pk %}">{% csrf_token %}{{ reabrir_form.as_p }}<button class="btn btn-outline-danger">Reabrir OS</button></form></section>{% endif %}
-{% if assinaturas %}<section class="card card-body my-3"><h2 class="h4">Comprovantes assinados</h2>{% for item in assinaturas %}<a class="btn btn-outline-secondary mb-2" href="{% url 'ordens:pdf' ordem.pk item.pk %}">PDF versão {{ item.ciclo }} · {{ item.assinado_em }}</a>{% endfor %}</section>{% endif %}
-<section class="card card-body my-3"><h2 class="h4">Histórico / auditoria</h2>{% for evento in ordem.historico.all %}<details class="mb-3"><summary>{{ evento.data }} · {{ evento.acao }} · {{ evento.usuario }}</summary>{% if evento.justificativa %}<p>{{ evento.justificativa }}</p>{% endif %}{% if gestor %}<pre class="os-audit">{{ evento.alteracoes }}</pre>{% endif %}</details>{% empty %}<p>Sem eventos registrados.</p>{% endfor %}</section>
-</main><script src="{% static 'ordens/atendimento.js' %}" defer></script>{% endblock %}
+  </section>
+  {% endif %}
+
+  {% if gestor and ordem.equipamento_vinculo_pendente or gestor and not ordem.equipamento_id %}
+  <section class="card card-body border-warning my-3">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+      <strong class="text-warning-emphasis"><i class="bi bi-link-45deg me-1"></i>Vínculo pendente entre Equipamento e Unidade (UBS/Hospital)</strong>
+      <span class="badge text-bg-warning">Regularização posterior</span>
+    </div>
+    <form method="post" action="{% url 'ordens:regularizar_vinculo' ordem.pk %}" class="row g-2 align-items-end">
+      {% csrf_token %}
+      <div class="col-md-6">
+        <label class="form-label small mb-1">Equipamento do cliente</label>
+        <select name="equipamento_id" class="form-select form-select-sm" required>
+          <option value="">Selecione o equipamento...</option>
+          {% for eq in equipamentos_regularizacao %}
+          <option value="{{ eq.pk }}" {% if ordem.equipamento_id == eq.pk %}selected{% endif %}>{{ eq.nome }}{% if not eq.unidade_id %} (Sem vínculo prévio){% endif %}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <div class="form-check mb-1">
+          <input class="form-check-input" type="checkbox" name="vincular_unidade" value="1" id="chkRegVinc" checked>
+          <label class="form-check-label small" for="chkRegVinc">Vincular equipamento à unidade da OS</label>
+        </div>
+      </div>
+      <div class="col-md-3 text-end">
+        <button type="submit" class="btn btn-warning btn-sm fw-semibold">Regularizar vínculo</button>
+      </div>
+    </form>
+  </section>
+  {% endif %}
+
+  <section class="card card-body my-3" data-vx-live-region="os-visitas-list">
+    <h2 class="h5">Atendimentos e Visitas Registradas ({{ atendimentos|length }})</h2>
+    {% for v in atendimentos %}
+    <div class="border rounded p-2 mb-2 small">
+      <div class="d-flex flex-wrap justify-content-between gap-2">
+        <strong>Visita #{{ v.sequencia }} · {{ v.get_tipo_visita_display }}</strong>
+        <span>
+          <span class="badge text-bg-light border text-dark">{{ v.get_status_atividade_display }}</span>
+          {% if v.condicao_equipamento_momento %}<span class="badge text-bg-secondary">{{ v.get_condicao_equipamento_momento_display }}</span>{% endif %}
+        </span>
+      </div>
+      <div class="text-secondary">
+        Responsável: {{ v.tecnico|default:v.usuario_responsavel }} · Início: {{ v.iniciado_em|date:'d/m/Y H:i' }}
+        {% if v.concluido_em %} · Término: {{ v.concluido_em|date:'d/m/Y H:i' }}{% endif %}
+      </div>
+      {% if v.servico_executado_visita %}<div><strong>Executado:</strong> {{ v.servico_executado_visita }}</div>{% endif %}
+      {% if v.pendencias_identificadas %}<div class="text-warning-emphasis"><strong>Pendências:</strong> {{ v.pendencias_identificadas }}</div>{% endif %}
+      {% if v.observacoes %}<div class="text-muted">{{ v.observacoes }}</div>{% endif %}
+    </div>
+    {% empty %}
+    <p class="small text-muted mb-0">Nenhum atendimento registrado ainda.</p>
+    {% endfor %}
+  </section>
+
+  <section class="card card-body my-3" data-vx-live-region="os-termos-list">
+    <h2 class="h5">Termos de Retirada e Entrega de Equipamento ({{ termos_equipamento|length }})</h2>
+    {% for t in termos_equipamento %}
+    <div class="border rounded p-2 mb-2 d-flex flex-wrap justify-content-between align-items-center gap-2 small">
+      <div>
+        <strong>{{ t.numero_termo }} · {{ t.get_tipo_display }}</strong><br>
+        <span>Patrimônio: {{ t.patrimonio|default:'-' }} · Série: {{ t.numero_serie|default:'-' }} · Conservação: {{ t.get_estado_geral_display }}</span><br>
+        <span class="text-secondary">Assinado por {{ t.responsavel_nome }} em {{ t.emitido_em|date:'d/m/Y H:i' }}</span>
+      </div>
+      <a class="btn btn-outline-primary btn-sm" href="{% url 'ordens:termo_pdf' ordem.pk t.pk %}" target="_blank">Baixar Termo PDF</a>
+    </div>
+    {% empty %}
+    <p class="small text-muted mb-0">Nenhum termo emitido para esta OS.</p>
+    {% endfor %}
+  </section>
+
+  {% modulo_permitido 'estoque' as estoque_permitido %}
+  {% if estoque_permitido and not os_encerrada %}
+    <a class="btn btn-outline-primary mb-3" href="{% url 'gestao:movimentar' %}?ordem={{ ordem.pk }}">Registrar utilização / devolução de peça</a>
+  {% endif %}
+
+  <div id="atendimento"></div>
+  {% if ordem.tecnico_id %}
+    {% if ordem.status == 'ABERTA' or ordem.status == 'AUTORIZADA' or ordem.status == 'AGENDADA' or ordem.status == 'DESLOCAMENTO' %}
+      {% url 'ordens:iniciar' ordem.pk as action %}
+      {% include 'ordens/geo_form.html' with label='Iniciar atendimento' %}
+    {% endif %}
+  {% else %}
+    <p class="alert alert-info">Atribua um técnico no planejamento antes de iniciar.</p>
+  {% endif %}
+
+  {% if not os_encerrada %}
+    <section class="card card-body mb-3">
+      <h2 class="h4">Adicionar foto</h2>
+      <form method="post" enctype="multipart/form-data" action="{% url 'ordens:foto_adicionar' ordem.pk %}">
+        {% csrf_token %}{{ foto_form.as_p }}
+        <button class="btn btn-outline-primary">Adicionar foto</button>
+      </form>
+    </section>
+    {% if pode_conferir_finalizar %}
+      {% url 'ordens:preparar' ordem.pk as action %}
+      {% include 'ordens/geo_form.html' with label='Conferir e finalizar atendimento' %}
+    {% endif %}
+  {% endif %}
+
+  {% if assinatura %}
+  <section class="card card-body my-3">
+    <h2 class="h4">Responsável pelo recebimento</h2>
+    <p>{{ assinatura.nome }} · {{ assinatura.cargo }}<br>{{ assinatura.assinado_em }}</p>
+    <img class="os-signature" src="{% url 'ordens:assinatura_imagem' ordem.pk assinatura.pk %}" alt="Assinatura do responsável">
+    <a class="btn btn-primary" href="{% url 'ordens:pdf' ordem.pk assinatura.pk %}">Gerar PDF da OS</a>
+  </section>
+  {% endif %}
+
+  {% if gestor and ordem.status == 'FINALIZADA' or gestor and ordem.status == 'APROVADA' or gestor and ordem.status == 'FATURADA' %}
+  <section class="card card-body my-3">
+    <h2 class="h4">Reabertura administrativa</h2>
+    <p>A versão assinada será preservada. A justificativa ficará registrada no histórico.</p>
+    <form method="post" action="{% url 'ordens:reabrir' ordem.pk %}">
+      {% csrf_token %}{{ reabrir_form.as_p }}
+      <button class="btn btn-outline-danger">Reabrir OS</button>
+    </form>
+  </section>
+  {% endif %}
+
+  {% if assinaturas %}
+  <section class="card card-body my-3">
+    <h2 class="h4">Comprovantes assinados</h2>
+    {% for item in assinaturas %}
+      <a class="btn btn-outline-secondary mb-2" href="{% url 'ordens:pdf' ordem.pk item.pk %}">PDF versão {{ item.ciclo }} · {{ item.assinado_em }}</a>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  <section class="card card-body my-3" data-vx-live-region="os-timeline">
+    <h2 class="h4">Histórico Cronológico Completo</h2>
+    <ul class="list-group list-group-flush mb-3">
+      {% for ev in timeline_cronologica %}
+      <li class="list-group-item px-0 small">
+        <div class="d-flex flex-wrap justify-content-between gap-2">
+          <strong>{{ ev.data|date:'d/m/Y H:i:s' }} · {{ ev.titulo }}</strong>
+          <span class="badge text-bg-light border text-dark">{{ ev.origem }} · {{ ev.usuario }}</span>
+        </div>
+        {% if ev.status_atividade or ev.condicao_equipamento %}
+        <div class="text-secondary">
+          {% if ev.status_atividade %}Atividade: {{ ev.status_atividade }} · {% endif %}
+          {% if ev.condicao_equipamento %}Equipamento: {{ ev.condicao_equipamento }}{% endif %}
+          {% if ev.visita_seq %} · Visita #{{ ev.visita_seq }}{% endif %}
+        </div>
+        {% endif %}
+        {% if ev.observacoes %}<div class="mt-1">{{ ev.observacoes }}</div>{% endif %}
+      </li>
+      {% empty %}
+      <li class="list-group-item px-0 small text-muted">Sem eventos cronológicos registrados.</li>
+      {% endfor %}
+    </ul>
+
+    <details>
+      <summary class="small fw-semibold">Histórico / auditoria bruta ({{ ordem.historico.count }})</summary>
+      <div class="mt-2">
+        {% for evento in ordem.historico.all %}
+        <details class="mb-2">
+          <summary>{{ evento.data }} · {{ evento.acao }} · {{ evento.usuario }}</summary>
+          {% if evento.justificativa %}<p>{{ evento.justificativa }}</p>{% endif %}
+          {% if gestor %}<pre class="os-audit">{{ evento.alteracoes }}</pre>{% endif %}
+        </details>
+        {% empty %}<p>Sem eventos registrados.</p>{% endfor %}
+      </div>
+    </details>
+  </section>
+</main>
+<script src="{% static 'ordens/atendimento.js' %}" defer></script>
+{% endblock %}

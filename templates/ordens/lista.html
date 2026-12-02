@@ -2,9 +2,97 @@
 {% block title %}Ordens de Serviço{% endblock %}
 {% block content %}
 <main class="os-page">
-<div class="os-actions"><h1>{% if gestor %}Ordens de Serviço{% else %}Minhas OS{% endif %}</h1>{% if gestor %}<a class="btn btn-primary" href="{% url 'ordens:criar' %}">Nova OS</a>{% endif %}</div>
-<form method="get" class="os-actions mb-3"><label for="status">Situação</label><select id="status" name="status" class="form-select"><option value="">Todas</option>{% for value,label in status_choices %}<option value="{{ value }}" {% if request.GET.status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select><button class="btn btn-outline-primary">Filtrar</button></form>
-<div class="row g-3" data-vx-live-region="ordens-lista">{% for ordem in ordens %}<div class="col-md-6 col-xl-4"><article class="card h-100"><div class="card-body"><h2 class="h5">{{ ordem.numero }}</h2><p class="badge bg-primary">{{ ordem.get_status_display }}</p><p>{{ ordem.cliente }}<br>{{ ordem.unidade|default:'Sem unidade' }}</p><p><strong>{{ ordem.equipamento.nome }}</strong><br>Técnico: {{ ordem.tecnico }}</p><a class="btn btn-outline-primary w-100" href="{% url 'ordens:detalhe' ordem.pk %}">Abrir OS</a></div></article></div>{% empty %}<p>Nenhuma OS disponível para você.</p>{% endfor %}</div>
-{% include 'paginacao.html' %}
+  <div class="os-actions mb-3">
+    <h1>{% if gestor %}Ordens de Serviço{% else %}Minhas OS{% endif %}</h1>
+    {% if gestor %}<a class="btn btn-primary" href="{% url 'ordens:criar' %}">Nova OS</a>{% endif %}
+  </div>
+
+  <div data-vx-live-region="ordens-lista">
+    <div class="row g-2 mb-3">
+      <div class="col-6 col-md-3">
+        <a href="?custodia=retirados" class="card card-body py-2 px-3 text-decoration-none border-warning h-100">
+          <div class="small text-secondary">Equipamentos retirados</div>
+          <strong class="fs-4 text-warning-emphasis">{{ custodia.equipamentos_retirados|default:0 }}</strong>
+        </a>
+      </div>
+      <div class="col-6 col-md-3">
+        <a href="?custodia=pecas" class="card card-body py-2 px-3 text-decoration-none border-danger h-100">
+          <div class="small text-secondary">Aguardando peças</div>
+          <strong class="fs-4 text-danger">{{ custodia.aguardando_pecas|default:0 }}</strong>
+        </a>
+      </div>
+      <div class="col-6 col-md-3">
+        <a href="?custodia=manutencao" class="card card-body py-2 px-3 text-decoration-none border-primary h-100">
+          <div class="small text-secondary">Em manutenção (campo/bancada)</div>
+          <strong class="fs-4 text-primary">{{ custodia.em_manutencao|default:0 }}</strong>
+        </a>
+      </div>
+      <div class="col-6 col-md-3">
+        <a href="?custodia=devolucao" class="card card-body py-2 px-3 text-decoration-none border-info h-100">
+          <div class="small text-secondary">Aguardando devolução</div>
+          <strong class="fs-4 text-info-emphasis">{{ custodia.aguardando_devolucao|default:0 }}</strong>
+        </a>
+      </div>
+    </div>
+
+    <form method="get" class="os-actions mb-3 flex-wrap gap-2">
+      <div>
+        <label for="status" class="small fw-semibold">Status da OS</label>
+        <select id="status" name="status" class="form-select form-select-sm">
+          <option value="">Todos os status</option>
+          {% for value,label in status_choices %}
+            <option value="{{ value }}" {% if request.GET.status == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="status_atividade" class="small fw-semibold">Atividade técnica</label>
+        <select id="status_atividade" name="status_atividade" class="form-select form-select-sm">
+          <option value="">Todas as atividades</option>
+          {% for value,label in atividade_choices %}
+            <option value="{{ value }}" {% if request.GET.status_atividade == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="align-self-end">
+        <button class="btn btn-outline-primary btn-sm">Filtrar</button>
+        {% if request.GET.status or request.GET.custodia or request.GET.grupo or request.GET.status_atividade or request.GET.atrasadas %}
+          <a href="{% url 'ordens:lista' %}" class="btn btn-outline-secondary btn-sm">Limpar</a>
+        {% endif %}
+      </div>
+    </form>
+
+    <div class="row g-3">
+      {% for ordem in ordens %}
+      <div class="col-md-6 col-xl-4">
+        <article class="card h-100 shadow-sm">
+          <div class="card-body">
+            <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+              <h2 class="h5 mb-0">{{ ordem.numero }}</h2>
+              <span class="badge bg-primary">{{ ordem.get_status_display }}</span>
+            </div>
+            <div class="d-flex flex-wrap gap-1 mb-2">
+              <span class="badge text-bg-light border text-dark">Atividade: {{ ordem.get_status_atividade_display }}</span>
+              <span class="badge text-bg-secondary">Equip.: {{ ordem.condicao_equipamento_efetiva_display }}</span>
+              {% if ordem.equipamento_retirado and not ordem.equipamento_devolvido %}
+                <span class="badge text-bg-warning">Em custódia externa</span>
+              {% endif %}
+            </div>
+            <p class="small mb-1">{{ ordem.cliente }}<br>{{ ordem.unidade|default:'Sem unidade' }}</p>
+            <p class="small mb-2">
+              <strong>{{ ordem.equipamento.nome|default:'Equipamento não vinculado' }}</strong><br>
+              Técnico: {{ ordem.tecnico|default:'Não atribuído' }}
+              {% if ordem.previsao_atendimento %}<br>Previsão: {{ ordem.previsao_atendimento|date:'d/m/Y' }}{% endif %}
+            </p>
+            <a class="btn btn-outline-primary btn-sm w-100" href="{% url 'ordens:detalhe' ordem.pk %}">Abrir OS</a>
+          </div>
+        </article>
+      </div>
+      {% empty %}
+      <p>Nenhuma OS disponível para você.</p>
+      {% endfor %}
+    </div>
+  </div>
+  {% include 'paginacao.html' %}
 </main>
 {% endblock %}

@@ -87,6 +87,33 @@
   </div>
 </div>
 
+<div class="row g-2 mb-3">
+  <div class="col-6 col-md-3">
+    <a href="{% url 'ordens:lista' %}?custodia=retirados" class="card card-body py-2 px-3 text-decoration-none border-warning h-100 text-center">
+      <div class="small text-secondary">Retirados p/ Manut.</div>
+      <strong class="fs-5 text-warning-emphasis">{{ custodia.equipamentos_retirados|default:0 }}</strong>
+    </a>
+  </div>
+  <div class="col-6 col-md-3">
+    <a href="{% url 'ordens:lista' %}?custodia=pecas" class="card card-body py-2 px-3 text-decoration-none border-danger h-100 text-center">
+      <div class="small text-secondary">Aguardando Peças</div>
+      <strong class="fs-5 text-danger">{{ custodia.aguardando_pecas|default:0 }}</strong>
+    </a>
+  </div>
+  <div class="col-6 col-md-3">
+    <a href="{% url 'ordens:lista' %}?custodia=manutencao" class="card card-body py-2 px-3 text-decoration-none border-primary h-100 text-center">
+      <div class="small text-secondary">Em Manut. / Bancada</div>
+      <strong class="fs-5 text-primary">{{ custodia.em_manutencao|default:0 }}</strong>
+    </a>
+  </div>
+  <div class="col-6 col-md-3">
+    <a href="{% url 'ordens:lista' %}?custodia=devolucao" class="card card-body py-2 px-3 text-decoration-none border-info h-100 text-center">
+      <div class="small text-secondary">Aguardando Devolução</div>
+      <strong class="fs-5 text-info-emphasis">{{ custodia.aguardando_devolucao|default:0 }}</strong>
+    </a>
+  </div>
+</div>
+
 <!-- Barra de Acesso Rápido -->
 <nav class="d-flex gap-2 overflow-auto pb-2 mb-3 text-nowrap" aria-label="Minha operação">
   <a href="{% url 'ordens:lista' %}" class="btn btn-outline-secondary btn-sm">📋 Todas as OS</a>

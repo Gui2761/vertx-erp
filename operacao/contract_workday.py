@@ -147,10 +147,10 @@ def event(user,pk,kind,observation='',gps=None):
     allowed={'INICIO':['CHEGADA','FIM'], 'CHEGADA':['PAUSA','RETORNO','FIM'], 'PAUSA':['RETOMADA'], 'RETOMADA':['PAUSA','RETORNO','FIM'], 'RETORNO':['FIM']}
     if kind not in allowed.get(last,[]) or kind=='CHEGADA' and 'CHEGADA' in kinds:
         raise ValidationError('Evento incompatível com a sequência da atividade.')
-    # Uma OS nunca perde a jornada enquanto execução/interrupção permanece aberta.
-    open_orders=row.ordens_vinculadas.exclude(ordem__status__in=CLOSED).exists()
+    # Uma OS bloqueia PAUSA/RETORNO/FIM somente enquanto houver execução ativa sem conclusão da atividade.
+    open_orders=row.ordens_vinculadas.exclude(Q(ordem__status__in=CLOSED)|Q(ordem__status_atividade='ATIVIDADE_CONCLUIDA')).exists()
     if kind in ['PAUSA','RETORNO','FIM'] and open_orders:
-        raise ValidationError('Existem OS abertas nesta atividade. Finalize ou cancele pelo fluxo autorizado antes de pausar/retornar/encerrar.')
+        raise ValidationError('Existem OS abertas nesta atividade. Finalize ou conclua a atividade técnica antes de pausar/retornar/encerrar.')
     now=timezone.now()
     if kind=='FIM' and now<=row.inicio:
         raise ValidationError('Encerramento deve ocorrer depois do início.')

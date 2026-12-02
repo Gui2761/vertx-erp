@@ -126,6 +126,9 @@ class EquipamentoQrRedirectView(EquipamentoDetailView):
     template_name = "equipamentos/equipamento_detail.html"
     context_object_name = "equipamento"
 
+    def dispatch(self, request, *args, **kwargs):
+        return generic.DetailView.dispatch(self, request, *args, **kwargs)
+
     def get(self, request, *args, **kwargs):
         from platform_core.access import effective_role
         from operacao.contract_governance import is_contracting_role

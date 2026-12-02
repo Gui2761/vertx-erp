@@ -1,15 +1,23 @@
 import base64
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.http import FileResponse, HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST, require_http_methods
 from django.utils import timezone
 from . import services
-from .forms import OrdemForm, GeoForm, FotoForm, AssinaturaForm, ReabrirForm
-from .models import OrdemServico, Foto, Conferencia, Assinatura, Status
+from .forms import (
+    OrdemForm, GeoForm, FotoForm, AssinaturaForm, ReabrirForm,
+    TransicaoStatusForm, ConcluirAtividadeForm, NovaVisitaForm, TermoEquipamentoForm,
+)
+from .models import (
+    OrdemServico, Foto, Conferencia, Assinatura, Status,
+    StatusAtividadeTecnica, TermoEquipamentoOS, STATUS_ENCERRADOS_OS,
+)
 from platform_core.logging_utils import operation_failure
 
 
@@ -37,17 +45,44 @@ def ler_token(token, user, ordem):
 @login_required
 def lista(request):
     from django.core.paginator import Paginator
-    qs = services.visiveis(request.user)
+    from operacao.os_workflow import indicadores_custodia_os
+    base_qs = services.visiveis(request.user)
+    custodia = indicadores_custodia_os(base_qs)
+    qs = base_qs
     if request.GET.get('status') in Status.values:
         qs = qs.filter(status=request.GET['status'])
+    if request.GET.get('status_atividade') in StatusAtividadeTecnica.values:
+        qs = qs.filter(status_atividade=request.GET['status_atividade'])
     if request.GET.get('grupo') == 'abertas':
-        qs = qs.filter(status__in=['ABERTA','AGENDADA'])
+        qs = qs.filter(status__in=['ABERTA', 'AUTORIZADA', 'AGENDADA'])
     if request.GET.get('grupo') == 'andamento':
-        qs = qs.filter(status__in=['EXECUCAO','DESLOCAMENTO','AG_PECA','AG_CLIENTE','AG_APROVACAO'])
+        qs = qs.filter(status__in=[
+            'EXECUCAO', 'DESLOCAMENTO', 'AG_PECA', 'AG_CLIENTE', 'AG_APROVACAO',
+            'EQ_RETIRADO', 'EM_BANCADA', 'AG_DEVOLUCAO', 'ATIVIDADE_CONCLUIDA',
+            'EQ_DEVOLVIDO', 'SEM_REPARO', 'AG_ACEITE_UNIDADE',
+        ])
+    cust = request.GET.get('custodia')
+    if cust == 'retirados':
+        qs = qs.exclude(status=Status.CANCELADA).filter(Q(equipamento_retirado=True, equipamento_devolvido=False) | Q(status=Status.EQ_RETIRADO))
+    elif cust == 'manutencao':
+        qs = qs.filter(status__in=[Status.EXECUCAO, Status.EM_BANCADA])
+    elif cust == 'bancada':
+        qs = qs.exclude(status=Status.CANCELADA).filter(Q(status=Status.EM_BANCADA) | Q(em_manutencao_bancada=True))
+    elif cust == 'devolucao':
+        qs = qs.exclude(status=Status.CANCELADA).filter(Q(status=Status.AG_DEVOLUCAO) | Q(aguardando_devolucao=True, equipamento_devolvido=False))
+    elif cust == 'pecas':
+        qs = qs.exclude(status__in=STATUS_ENCERRADOS_OS).filter(Q(status=Status.AG_PECA) | Q(necessidades_pecas__resolvida_em__isnull=True)).distinct()
     if request.GET.get('atrasadas') == '1':
-        qs = qs.filter(prazo__lt=timezone.now()).exclude(status__in=['FINALIZADA','APROVADA','FATURADA','CANCELADA'])
+        qs = qs.filter(prazo__lt=timezone.now()).exclude(status__in=['FINALIZADA', 'APROVADA', 'FATURADA', 'CANCELADA'])
     page = Paginator(qs, 20).get_page(request.GET.get('page'))
-    return render(request, 'ordens/lista.html', {'ordens': page, 'page_obj': page, 'gestor': services.gestor(request.user), 'status_choices': Status.choices})
+    return render(request, 'ordens/lista.html', {
+        'ordens': page,
+        'page_obj': page,
+        'gestor': services.gestor(request.user),
+        'status_choices': Status.choices,
+        'atividade_choices': StatusAtividadeTecnica.choices,
+        'custodia': custodia,
+    })
 
 
 def _form_context_extras(user):
@@ -87,21 +122,77 @@ def criar(request):
 def detalhe(request, pk):
     ordem = ordem_permitida(request, pk)
     from equipamentos.models import Equipamento
+    from operacao.forms import NecessidadePecaForm
+    from operacao.models import Deposito
+    from operacao.os_workflow import historico_cronologico_os
+    from platform_core.access import effective_role
+
     assinaturas = ordem.assinaturas.select_related('conferencia').order_by('-ciclo')
     assinatura = assinaturas.filter(ciclo=ordem.ciclo).first()
     dados = assinatura.conferencia.dados if assinatura else services.snapshot(ordem, ordem.localizacoes.filter(ciclo=ordem.ciclo, evento='FINAL').last())
     eq_disponiveis = []
     if ordem.equipamento_vinculo_pendente or not ordem.equipamento_id:
         eq_disponiveis = list(Equipamento.objects.filter(cliente=ordem.cliente).order_by('nome'))
+
+    atendimentos = list(ordem.atendimentos.select_related('tecnico', 'usuario_responsavel').order_by('sequencia'))
+    termos_equipamento = list(ordem.termos_equipamento.select_related('usuario_registro', 'tecnico').order_by('emitido_em', 'pk'))
+    timeline_cronologica = historico_cronologico_os(ordem)
+    necessidades_abertas = list(ordem.necessidades_pecas.select_related('peca', 'deposito', 'compra').order_by('-pk'))
+
+    bloqueio_encerramento = ''
+    try:
+        services.validar_pode_encerrar(ordem)
+        pode_encerrar = ordem.status in (Status.EXECUCAO, Status.ATIVIDADE_CONCLUIDA, Status.EQ_DEVOLVIDO, Status.SEM_REPARO)
+    except ValidationError as exc:
+        pode_encerrar = False
+        bloqueio_encerramento = '; '.join(exc.messages)
+
+    role = effective_role(request.user)
+    is_gestor = services.gestor(request.user)
+    status_permitidos = [
+        (code, label)
+        for code, label in Status.choices
+        if code not in (Status.FINALIZADA, Status.AG_ACEITE_UNIDADE)
+        and (is_gestor or code not in (Status.AUTORIZADA, Status.AGENDADA, Status.APROVADA, Status.FATURADA, Status.CANCELADA))
+    ]
+    transicao_form = TransicaoStatusForm(initial={
+        'status_os': ordem.status,
+        'condicao_equipamento': ordem.condicao_equipamento or ordem.condicao_final or '',
+        'previsao_atendimento': ordem.previsao_atendimento,
+        'possui_pendencia_reparo': ordem.possui_pendencia_reparo,
+    })
+    transicao_form.fields['status_os'].choices = status_permitidos
+
+    visita_form = NovaVisitaForm(initial={'condicao_equipamento': ordem.condicao_equipamento or ordem.condicao_final or ''})
+    concluir_form = ConcluirAtividadeForm(initial={
+        'condicao_equipamento': ordem.condicao_equipamento or ordem.condicao_final or 'INOPERANTE',
+        'possui_pendencia_reparo': True if (ordem.equipamento_retirado or necessidades_abertas) else False,
+    })
+    depot_default = Deposito.objects.filter(ativo=True).order_by('pk').first()
+    necessidade_form = NecessidadePecaForm(initial={'deposito': depot_default.pk} if depot_default else None)
+
     return render(request, 'ordens/detalhe.html', {
         'ordem': ordem,
         'dados': dados,
         'assinatura': assinatura,
         'assinaturas': assinaturas,
-        'gestor': services.gestor(request.user),
+        'gestor': is_gestor,
+        'role': role,
         'foto_form': FotoForm(),
         'reabrir_form': ReabrirForm(),
         'equipamentos_regularizacao': eq_disponiveis,
+        'atendimentos': atendimentos,
+        'termos_equipamento': termos_equipamento,
+        'timeline_cronologica': timeline_cronologica,
+        'necessidades_abertas': necessidades_abertas,
+        'transicao_form': transicao_form,
+        'visita_form': visita_form,
+        'concluir_form': concluir_form,
+        'necessidade_form': necessidade_form,
+        'pode_encerrar': pode_encerrar,
+        'bloqueio_encerramento': bloqueio_encerramento,
+        'pode_conferir_finalizar': pode_encerrar and ordem.status in (Status.EXECUCAO, Status.ATIVIDADE_CONCLUIDA, Status.EQ_DEVOLVIDO, Status.SEM_REPARO),
+        'os_encerrada': ordem.status in STATUS_ENCERRADOS_OS,
     })
 
 
@@ -264,7 +355,7 @@ def conferencia(request, pk, token):
     except signing.BadSignature:
         return HttpResponseBadRequest('Conferência inválida ou expirada. Volte à OS e tente novamente.')
     item = get_object_or_404(Conferencia, pk=cid, ordem=ordem, usuario=request.user)
-    if ordem.status != Status.EXECUCAO or item.revisao != ordem.revisao or item.ciclo != ordem.ciclo:
+    if ordem.status not in (Status.EXECUCAO, Status.ATIVIDADE_CONCLUIDA, Status.EQ_DEVOLVIDO, Status.SEM_REPARO) or item.revisao != ordem.revisao or item.ciclo != ordem.ciclo:
         return HttpResponseBadRequest('A OS mudou. Faça uma nova conferência.')
     return mostrar_conferencia(request, item)
 
@@ -328,5 +419,169 @@ def pdf(request, pk, assinatura_id):
         return HttpResponse('Não foi possível gerar o comprovante: verifique a integridade e a disponibilidade dos arquivos.', status=409)
     response = HttpResponse(conteudo, content_type='application/pdf')
     response['Content-Disposition'] = f'attachment; filename="{ordem.numero}-v{assinatura.ciclo}.pdf"'
+    response['Cache-Control'] = 'private, no-store'
+    return response
+
+
+@login_required
+@require_POST
+def transicionar(request, pk):
+    ordem = ordem_permitida(request, pk)
+    form = TransicaoStatusForm(request.POST)
+    is_gestor = services.gestor(request.user)
+    form.fields['status_os'].choices = [
+        (c, l) for c, l in Status.choices
+        if c not in (Status.FINALIZADA, Status.AG_ACEITE_UNIDADE)
+        and (is_gestor or c not in (Status.AUTORIZADA, Status.AGENDADA, Status.APROVADA, Status.FATURADA, Status.CANCELADA))
+    ]
+    if not form.is_valid():
+        messages.error(request, '; '.join(f'{k}: {", ".join(v)}' for k, v in form.errors.items()))
+        return redirect('ordens:detalhe', pk=pk)
+
+    target = form.cleaned_data['status_os']
+    if target == Status.EQ_RETIRADO and not ordem.termos_equipamento.filter(tipo='RETIRADA').exists():
+        messages.info(request, 'Emita o Termo de Retirada com fotos, acessórios e assinatura da unidade para concluir a retirada.')
+        return redirect('ordens:termo_equipamento', pk=pk, tipo='RETIRADA')
+    if target == Status.EQ_DEVOLVIDO and not ordem.termos_equipamento.filter(tipo='ENTREGA').exists():
+        messages.info(request, 'Emita o Termo de Entrega com assinatura do responsável para concluir a devolução.')
+        return redirect('ordens:termo_equipamento', pk=pk, tipo='ENTREGA')
+
+    from operacao.os_workflow import transicionar_status
+    try:
+        transicionar_status(
+            request.user,
+            pk,
+            target_status=target,
+            status_atividade=form.cleaned_data.get('status_atividade') or None,
+            condicao_equipamento=form.cleaned_data.get('condicao_equipamento') or None,
+            previsao_atendimento=form.cleaned_data.get('previsao_atendimento'),
+            possui_pendencia_reparo=form.cleaned_data.get('possui_pendencia_reparo'),
+            observacoes=form.cleaned_data['observacoes'],
+            exigir_observacao=True,
+        )
+        messages.success(request, f'Status da {ordem.numero} atualizado com sucesso.')
+    except (ValidationError, PermissionDenied) as exc:
+        msg = '; '.join(exc.messages) if hasattr(exc, 'messages') else str(exc)
+        if 'Termo de Retirada' in msg:
+            messages.warning(request, msg)
+            return redirect('ordens:termo_equipamento', pk=pk, tipo='RETIRADA')
+        if 'Termo de Entrega' in msg:
+            messages.warning(request, msg)
+            return redirect('ordens:termo_equipamento', pk=pk, tipo='ENTREGA')
+        messages.error(request, msg)
+    return redirect('ordens:detalhe', pk=pk)
+
+
+@login_required
+@require_POST
+def nova_visita(request, pk):
+    ordem_permitida(request, pk)
+    form = NovaVisitaForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, '; '.join(f'{k}: {", ".join(v)}' for k, v in form.errors.items()))
+        return redirect('ordens:detalhe', pk=pk)
+    from operacao.os_workflow import iniciar_nova_visita
+    try:
+        visita = iniciar_nova_visita(
+            request.user,
+            pk,
+            tipo_visita=form.cleaned_data['tipo_visita'],
+            condicao_equipamento=form.cleaned_data.get('condicao_equipamento') or '',
+            observacoes=form.cleaned_data['observacoes'],
+        )
+        messages.success(request, f'Atendimento / Visita #{visita.sequencia} iniciada na OS.')
+    except (ValidationError, PermissionDenied) as exc:
+        messages.error(request, '; '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect('ordens:detalhe', pk=pk)
+
+
+@login_required
+@require_POST
+def concluir_atividade(request, pk):
+    ordem_permitida(request, pk)
+    form = ConcluirAtividadeForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, '; '.join(f'{k}: {", ".join(v)}' for k, v in form.errors.items()))
+        return redirect('ordens:detalhe', pk=pk)
+    from operacao.os_workflow import concluir_atividade_tecnica
+    try:
+        visita = concluir_atividade_tecnica(
+            request.user,
+            pk,
+            condicao_equipamento=form.cleaned_data['condicao_equipamento'],
+            status_os_destino=form.cleaned_data['status_os_destino'],
+            possui_pendencia_reparo=form.cleaned_data.get('possui_pendencia_reparo', False),
+            diagnostico=form.cleaned_data.get('diagnostico', ''),
+            servico_executado=form.cleaned_data['servico_executado'],
+            pendencias=form.cleaned_data.get('pendencias', ''),
+            deslocamento_km=form.cleaned_data.get('deslocamento_km'),
+            observacoes=form.cleaned_data['observacoes'],
+        )
+        messages.success(request, f'Atividade #{visita.sequencia} concluída; a OS permanece aberta em acompanhamento.')
+    except (ValidationError, PermissionDenied) as exc:
+        messages.error(request, '; '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect('ordens:detalhe', pk=pk)
+
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def termo_equipamento(request, pk, tipo):
+    tipo_upper = (tipo or '').upper()
+    if tipo_upper not in ('RETIRADA', 'ENTREGA'):
+        return HttpResponseBadRequest('Tipo de termo inválido.')
+    ordem = ordem_permitida(request, pk)
+    if ordem.status in STATUS_ENCERRADOS_OS:
+        return HttpResponseBadRequest('OS encerrada não aceita emissão de termos.')
+
+    retirada_ant = ordem.termos_equipamento.filter(tipo='RETIRADA').order_by('-pk').first()
+    eq = ordem.equipamento
+    initial = {
+        'equipamento_nome': eq.nome if eq else 'Equipamento da OS',
+        'patrimonio': (retirada_ant.patrimonio if retirada_ant else '') or (eq.patrimonio or eq.codigo_interno if eq else ''),
+        'numero_serie': (retirada_ant.numero_serie if retirada_ant else '') or (eq.numero_serie if eq else ''),
+        'marca_modelo': (retirada_ant.marca_modelo if retirada_ant else '') or (f'{eq.fabricante} {eq.modelo}'.strip() if eq else ''),
+        'acessorios': retirada_ant.acessorios if (tipo_upper == 'ENTREGA' and retirada_ant) else '',
+        'condicao_equipamento': ordem.condicao_equipamento or ('INOPERANTE' if tipo_upper == 'RETIRADA' else 'OK'),
+        'destino_manutencao': 'Bancada / Laboratório de Manutenção' if tipo_upper == 'RETIRADA' else (str(ordem.unidade) if ordem.unidade else str(ordem.cliente)),
+        'responsavel_nome': (ordem.unidade.responsavel_local if ordem.unidade and ordem.unidade.responsavel_local else '') or ordem.cliente.responsavel or '',
+        'fotos_selecionadas': [str(f.pk) for f in ordem.fotos.order_by('-pk')[:4]],
+    }
+    form = TermoEquipamentoForm(request.POST or None, request.FILES or None, ordem=ordem, initial=initial)
+    if request.method == 'POST' and form.is_valid():
+        from operacao.os_workflow import emitir_termo_equipamento
+        try:
+            termo = emitir_termo_equipamento(request.user, pk, tipo_upper, form.cleaned_data)
+            messages.success(request, f'{termo.get_tipo_display()} ({termo.numero_termo}) emitido com PDF assinado.')
+            return redirect('ordens:detalhe', pk=pk)
+        except (ValidationError, PermissionDenied) as exc:
+            form.add_error(None, '; '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+
+    from operacao.contract_workday import config
+    cfg = config(ordem)
+    return render(request, 'ordens/termo_form.html', {
+        'ordem': ordem,
+        'tipo': tipo_upper,
+        'titulo': 'Termo de Retirada de Equipamento' if tipo_upper == 'RETIRADA' else 'Termo de Entrega / Devolução de Equipamento',
+        'form': form,
+        'retirada_anterior': retirada_ant,
+        'exigir_tecnico': bool(cfg and cfg.exigir_inicio),
+    })
+
+
+@login_required
+def termo_pdf(request, pk, termo_id):
+    ordem = ordem_permitida(request, pk)
+    termo = get_object_or_404(TermoEquipamentoOS, pk=termo_id, ordem=ordem)
+    from operacao.os_workflow import gerar_termo_pdf
+    from platform_core.uploads import UploadsDisabled, disabled_response
+    try:
+        conteudo = gerar_termo_pdf(termo)
+    except UploadsDisabled:
+        return disabled_response(request, 'Armazenamento indisponível para PDF neste ambiente.')
+    except (ValidationError, OSError) as exc:
+        operation_failure('termo_pdf_failed', exc)
+        return HttpResponse('Não foi possível emitir o PDF do termo; verifique a integridade dos dados.', status=409)
+    response = HttpResponse(conteudo, content_type='application/pdf')
+    response['Content-Disposition'] = f'attachment; filename="{termo.numero_termo}.pdf"'
     response['Cache-Control'] = 'private, no-store'
     return response

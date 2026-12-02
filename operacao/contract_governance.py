@@ -619,10 +619,21 @@ def despachar_assistencia(
         prazo=chamado.prazo,
         agendada_para=agendada_para or chamado.agendada_para,
         agendada_ate=agendada_ate or chamado.agendada_ate,
-        status='AGENDADA' if (agendada_para or chamado.agendada_para) else 'ABERTA',
+        status='AGENDADA' if (agendada_para or chamado.agendada_para) else ('AUTORIZADA' if chamado.status == 'APROVADO_CONTRATO' else 'ABERTA'),
     )
     validate_conflicts(user, ordem, exclude_call_id=chamado.pk)
     ordem.save()
+    os_services.registrar_historico_status(
+        ordem,
+        user,
+        status_os_anterior='',
+        status_os_novo=ordem.status,
+        status_atividade_anterior='',
+        status_atividade_novo=ordem.status_atividade,
+        condicao_equipamento_novo=ordem.condicao_equipamento,
+        origem='WEB',
+        observacoes=f'OS gerada a partir do chamado {chamado.numero} para {tech.nome}.',
+    )
     os_services.auditar(ordem, user, 'CRIACAO', os_services.snapshot(ordem))
 
     old_status = chamado.status
@@ -885,7 +896,12 @@ def indicadores_secretario(user, contrato_id: int | None = None) -> dict[str, An
             por_etapa['devolvidos'] += 1
         elif c.status == 'APROVADO_CONTRATO':
             por_etapa['aprovados_aguardando_assistencia'] += 1
-        elif c.status in ('CONVERTIDO', 'EM_ATENDIMENTO', 'AG_PECA', 'AG_APROVACAO', 'AG_CLIENTE', 'AGENDADO'):
+        elif c.status in (
+            'CONVERTIDO', 'AUTORIZADO', 'EM_DESLOCAMENTO', 'EM_ATENDIMENTO',
+            'AG_PECA', 'AG_APROVACAO', 'AG_CLIENTE', 'AGENDADO',
+            'EQ_RETIRADO', 'EM_BANCADA', 'AG_DEVOLUCAO', 'ATIVIDADE_CONCLUIDA',
+            'EQ_DEVOLVIDO', 'SEM_REPARO',
+        ):
             por_etapa['em_atendimento'] += 1
         elif c.status == 'AG_ACEITE_UNIDADE':
             por_etapa['aguardando_aceite'] += 1
@@ -900,6 +916,12 @@ def indicadores_secretario(user, contrato_id: int | None = None) -> dict[str, An
         restricao=Count('pk', filter=Q(situacao_operacional=SituacaoOperacional.RESTRICAO)),
     )
     sla_pct = round((sla_cumpridos / sla_total_avaliados) * 100, 1) if sla_total_avaliados else 100.0
+
+    from operacao.os_workflow import indicadores_custodia_os
+    ordens_escopo = scoped_orders(user)
+    if contrato_id:
+        ordens_escopo = ordens_escopo.filter(contrato_id=contrato_id)
+    custodia = indicadores_custodia_os(ordens_escopo)
 
     por_unidade = (
         scoped_units(user, contrato_id=contrato_id)
@@ -920,5 +942,30 @@ def indicadores_secretario(user, contrato_id: int | None = None) -> dict[str, An
         'equipamentos_inoperantes': eq_stats['inoperantes'] or 0,
         'equipamentos_restricao': eq_stats['restricao'] or 0,
         'equipamentos_parados': (eq_stats['inoperantes'] or 0) + (eq_stats['restricao'] or 0),
+        'custodia': custodia,
         'por_unidade': list(por_unidade),
     }
+
+
+@transaction.atomic
+def autorizar_os_contratante(user, chamado_id: int, *, observacao: str = ''):
+    """Permite que perfil autorizado do contrato autorize OS em Aguardando autorização / Aberta."""
+    chamado = Chamado.objects.select_for_update().select_related('ordem', 'contrato', 'unidade').get(pk=chamado_id)
+    if not chamado.ordem_id:
+        raise ValidationError('Ainda não há Ordem de Serviço vinculada a este chamado.')
+    if not scoped_calls(user).filter(pk=chamado.pk).exists():
+        raise PermissionDenied('Sem permissão para autorizar este chamado contratual.')
+    role = effective_role(user)
+    if role not in ('SUPERVISOR_CONTRATO', 'DIRETOR_HOSPITAL', 'GERENTE_UBS', 'SECRETARIO_SAUDE', 'ADMIN', 'GESTOR'):
+        raise PermissionDenied('Perfil sem competência para autorizar esta OS.')
+    if chamado.ordem.status not in (OSStatus.ABERTA, OSStatus.AG_APROVACAO):
+        raise ValidationError('A OS não está aguardando autorização neste momento.')
+    from operacao.os_workflow import transicionar_status
+    return transicionar_status(
+        user,
+        chamado.ordem_id,
+        target_status=OSStatus.AUTORIZADA,
+        observacoes=(observacao or 'OS autorizada pelo responsável do contrato no Portal Contratual.').strip(),
+        origem='PORTAL_CONTRATO',
+        exigir_observacao=False,
+    )

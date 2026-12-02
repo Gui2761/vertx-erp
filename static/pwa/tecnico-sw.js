@@ -1,7 +1,7 @@
 'use strict';
 
-const CACHE_STATIC = 'vertyx-tecnico-shell-v7';
-const CACHE_DYNAMIC = 'vertyx-tecnico-dynamic-v7';
+const CACHE_STATIC = 'vertyx-tecnico-shell-v8';
+const CACHE_DYNAMIC = 'vertyx-tecnico-dynamic-v8';
 
 const STATIC_ASSETS = [
   '/static/pwa/offline.html',
