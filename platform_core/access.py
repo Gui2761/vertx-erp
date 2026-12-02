@@ -97,6 +97,7 @@ PRODUCT_ROUTE_PREFIXES = (
     ('/contratos/', 'assistencia'),
     ('/contrato-portal/', 'assistencia'),
     ('/painel-operacional/', 'assistencia'),
+    ('/realtime/', 'assistencia'),
     # Operational notifications are served by the business ERP and still
     # enforce the user's active membership and role in the view.
     ('/notificacoes/', 'assistencia'),

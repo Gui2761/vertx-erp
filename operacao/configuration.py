@@ -59,20 +59,38 @@ def configuracao(request):
         return redirect('operacao:configuracao')
     return render(request, 'operacao/configuracao.html', {'company': company, 'params': params}, status=400 if request.method == 'POST' else 200)
 
+NOTIFICATION_ROLES = [
+    'ADMIN',
+    'GESTOR',
+    'GERENTE_ASSISTENCIA',
+    'TECNICO',
+    'ESTOQUE',
+    'FINANCEIRO',
+    'CONTABILIDADE',
+    'SUPERVISOR_CONTRATO',
+    'DIRETOR_HOSPITAL',
+    'GERENTE_UBS',
+    'SECRETARIO_SAUDE',
+    'PLANEJADOR',
+    'ATENDIMENTO',
+]
+
+
 @login_required
 @require_http_methods(['GET', 'POST'])
 def notificacoes(request):
-    require_erp(request.user, roles=['ADMIN','GESTOR','TECNICO','ESTOQUE','FINANCEIRO','CONTABILIDADE'])
+    mem = require_erp(request.user, roles=NOTIFICATION_ROLES)
     if request.method == 'POST':
-        from .notifications import scan
-        scan(request.user)
+        if mem.role not in ('SUPERVISOR_CONTRATO', 'DIRETOR_HOSPITAL', 'GERENTE_UBS', 'SECRETARIO_SAUDE'):
+            from .notifications import scan
+            scan(request.user)
         return redirect('operacao:notificacoes')
     return render(request, 'operacao/notificacoes.html', {'notificacoes': Notificacao.objects.filter(usuario=request.user)[:100]})
 
 @login_required
 @require_POST
 def notificacao_lida(request, pk):
-    require_erp(request.user)
+    require_erp(request.user, roles=NOTIFICATION_ROLES)
     from django.shortcuts import get_object_or_404
     row = get_object_or_404(Notificacao, pk=pk, usuario=request.user)
     row.lida_em = timezone.now()

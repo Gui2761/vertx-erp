@@ -330,7 +330,20 @@ document.addEventListener('DOMContentLoaded',()=>{
   let hoverTimeout = null;
   const prefetchTarget = (url) => {
     if (!url || prefetchedUrls.has(url) || prefetchedUrls.size > 25) return;
-    if (url.includes('/logout') || url.includes('/excluir') || url.includes('/deletar') || (url.includes('?') && url.includes('export='))) return;
+    if (
+      url.includes('/logout') ||
+      url.includes('/excluir') ||
+      url.includes('/deletar') ||
+      url.startsWith('/tecnico') ||
+      url.startsWith('/ordens') ||
+      url.startsWith('/chamados') ||
+      url.startsWith('/contrato-portal') ||
+      url.startsWith('/notificacoes') ||
+      url.startsWith('/realtime') ||
+      url.startsWith('/planejamento') ||
+      url.startsWith('/painel-operacional') ||
+      (url.includes('?') && url.includes('export='))
+    ) return;
     prefetchedUrls.add(url);
     const link = document.createElement('link');
     link.rel = 'prefetch';

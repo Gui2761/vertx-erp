@@ -23,6 +23,7 @@ from . import maquinetas
 from . import pricing_views
 from . import licita_views
 from . import contract_governance_views
+from . import realtime_views
 app_name = 'operacao'
 urlpatterns = [
     path('integracoes/migracao/',migration_views.home,name='migration_home'),
@@ -150,6 +151,11 @@ urlpatterns = [
     path('configuracoes/backups/<str:filename>/baixar/', configuration.backup_download, name='backup_download'),
     path('notificacoes/', configuration.notificacoes, name='notificacoes'),
     path('notificacoes/<int:pk>/lida/', configuration.notificacao_lida, name='notificacao_lida'),
+    path('realtime/stream/', realtime_views.realtime_stream, name='realtime_stream'),
+    path('realtime/updates/', realtime_views.realtime_updates, name='realtime_updates'),
+    path('realtime/push/config/', realtime_views.push_config, name='push_config'),
+    path('realtime/push/subscribe/', realtime_views.push_subscribe, name='push_subscribe'),
+    path('realtime/push/unsubscribe/', realtime_views.push_unsubscribe, name='push_unsubscribe'),
     path('portal/', portal.home, name='portal'),
     path('portal/chamados/novo/', portal.chamado, name='portal_chamado'),
     path('portal/chamados/<int:pk>/', portal.chamado_detalhe, name='portal_chamado_detalhe'),

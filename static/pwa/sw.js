@@ -1,10 +1,9 @@
 'use strict';
 
-const CACHE_STATIC = 'vertyx-static-v9';
-const CACHE_DYNAMIC = 'vertyx-dynamic-v9';
+const CACHE_STATIC = 'vertyx-static-v10';
+const CACHE_DYNAMIC = 'vertyx-dynamic-v10';
 
 const STATIC_ASSETS = [
-  '/',
   '/static/pwa/offline.html',
   '/static/pwa/pdv-offline.html',
   '/static/pwa/icon-192.png',
@@ -15,9 +14,20 @@ const STATIC_ASSETS = [
   '/static/vendor/bootstrap.min.css',
   '/static/vendor/bootstrap.bundle.min.js',
   '/static/js/vertyx.js',
+  '/static/js/vertyx-realtime.js',
   '/static/js/pdv-outbox.js',
   '/static/js/pdv-offline.js'
 ];
+
+function isBypassPath(pathname) {
+  return (
+    pathname.startsWith('/realtime/') ||
+    pathname.startsWith('/api/') ||
+    pathname.startsWith('/notificacoes/') ||
+    pathname.startsWith('/painel-operacional/dados/') ||
+    pathname.startsWith('/pdv/sincronizacao/')
+  );
+}
 
 self.addEventListener('install', event => {
   self.skipWaiting();
@@ -45,53 +55,43 @@ self.addEventListener('fetch', event => {
   const request = event.request;
   const url = new URL(request.url);
 
-  // Apenas requisições GET do mesmo domínio
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+  if (isBypassPath(url.pathname) || request.headers.has('X-VERTYX-Live-Sync')) return;
 
-  // 1. Navegação de Páginas (HTML): Network-First com Fallback Resiliente em Cache
+  // 1. Navegações HTML dinâmicas: sempre Network-First com cache: no-store para nunca atrasar OS
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(new Request(request, { cache: 'no-store' }))
         .then(networkResponse => {
-          if (networkResponse && networkResponse.status === 200) {
+          const cc = (networkResponse && networkResponse.headers.get('Cache-Control')) || '';
+          if (networkResponse && networkResponse.status === 200 && !cc.includes('no-store')) {
             const copy = networkResponse.clone();
             caches.open(CACHE_DYNAMIC).then(cache => cache.put(request, copy));
           }
           return networkResponse;
         })
         .catch(async () => {
-          // Sem conexão de rede: busca página em cache
-          const cachedPage = await caches.match(request);
-          if (cachedPage) return cachedPage;
-
-          // Se for rota do PDV, serve o shell offline completo
           if (url.pathname.startsWith('/pdv/')) {
             const pdvOffline = await caches.match('/static/pwa/pdv-offline.html');
             if (pdvOffline) return pdvOffline;
           }
-
-          // Se for rota de técnico, tenta a página principal do técnico
-          if (url.pathname.startsWith('/tecnico/')) {
-            const tecPage = await caches.match('/tecnico/');
-            if (tecPage) return tecPage;
-          }
-
-          // Tenta a página raiz em cache
-          const rootCached = await caches.match('/');
-          if (rootCached) return rootCached;
-
-          // Fallback para a Central Offline enriquecida
-          return caches.match('/static/pwa/offline.html');
+          const offlineFallback = await caches.match('/static/pwa/offline.html');
+          if (offlineFallback) return offlineFallback;
+          return new Response('Sem conexão com a internet.', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
         })
     );
     return;
   }
 
-  // 2. Arquivos Estáticos (CSS, JS, Imagens, Fontes): Cache First com Stale-While-Revalidate
+  // 2. Cache-First estritamente restrito a assets /static/ (nunca JSON/HTML/API)
+  const isStaticAsset = url.pathname.startsWith('/static/');
+  if (!isStaticAsset) {
+    return;
+  }
+
   event.respondWith(
     caches.match(request).then(cachedResponse => {
       if (cachedResponse) {
-        // Atualiza o cache em background quando online
         fetch(request).then(freshResponse => {
           if (freshResponse && freshResponse.status === 200) {
             caches.open(CACHE_DYNAMIC).then(cache => cache.put(request, freshResponse));
@@ -100,19 +100,10 @@ self.addEventListener('fetch', event => {
         return cachedResponse;
       }
 
-      // Se não estava em cache, busca na rede e guarda no cache dinâmico
       return fetch(request).then(networkResponse => {
         if (networkResponse && networkResponse.status === 200) {
-          const isStatic = url.pathname.startsWith('/static/') ||
-                          url.pathname.endsWith('.css') ||
-                          url.pathname.endsWith('.js') ||
-                          url.pathname.endsWith('.png') ||
-                          url.pathname.endsWith('.svg') ||
-                          url.pathname.endsWith('.woff2');
-          if (isStatic) {
-            const copy = networkResponse.clone();
-            caches.open(CACHE_DYNAMIC).then(cache => cache.put(request, copy));
-          }
+          const copy = networkResponse.clone();
+          caches.open(CACHE_DYNAMIC).then(cache => cache.put(request, copy));
         }
         return networkResponse;
       }).catch(() => {
@@ -122,6 +113,54 @@ self.addEventListener('fetch', event => {
       });
     })
   );
+});
+
+self.addEventListener('push', event => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch (e) {
+    payload = { title: 'Nova Ordem de Serviço', body: event.data ? event.data.text() : '' };
+  }
+  const title = payload.title || 'VERTYX · Nova atualização';
+  const options = {
+    body: payload.body || 'Nova Ordem de Serviço ou chamado disponível.',
+    icon: '/static/pwa/icon-192.png',
+    badge: '/static/pwa/icon-192.png',
+    tag: payload.tag || 'vertyx-os-realtime',
+    renotify: true,
+    vibrate: [220, 100, 220],
+    data: { url: payload.url || '/tecnico/', event_id: payload.event_id || null }
+  };
+
+  event.waitUntil((async () => {
+    await self.registration.showNotification(title, options);
+    const allClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of allClients) {
+      client.postMessage({ type: 'VERTYX_PUSH_EVENT', payload });
+    }
+  })());
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/tecnico/';
+  event.waitUntil((async () => {
+    const allClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of allClients) {
+      if ('focus' in client) {
+        await client.focus();
+        client.postMessage({ type: 'VERTYX_SYNC_NOW' });
+        if (targetUrl && 'navigate' in client) {
+          try { await client.navigate(targetUrl); } catch (e) {}
+        }
+        return;
+      }
+    }
+    if (self.clients.openWindow) {
+      await self.clients.openWindow(targetUrl);
+    }
+  })());
 });
 
 self.addEventListener('message', event => {

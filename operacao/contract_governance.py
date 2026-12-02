@@ -250,8 +250,12 @@ def notificar_usuarios_contrato(
     papeis_destino: tuple[str, ...],
     unidade_id: int | None = None,
     incluir_gestores_contratada: bool = False,
+    chamado_id: int | None = None,
+    ordem_id: int | None = None,
+    event_type: str = 'chamado.atualizado',
+    priority: str = 'NORMAL',
 ) -> None:
-    """Envia notificação in-app estritamente para usuários autorizados no contrato/unidade."""
+    """Envia notificação in-app e evento em tempo real estritamente para usuários autorizados."""
     org = current_organization()
     if not org:
         return
@@ -288,6 +292,23 @@ def notificar_usuarios_contrato(
             chave=chave,
             defaults={'titulo': titulo[:180], 'mensagem': mensagem, 'link': link},
         )
+
+    from operacao.realtime import emit_realtime_event
+    emit_realtime_event(
+        organization=org,
+        dedup_key=f'ctr:{chave}',
+        event_type=event_type,
+        title=titulo[:180],
+        message=mensagem,
+        link=link,
+        ordem_id=ordem_id,
+        chamado_id=chamado_id,
+        contrato_id=contrato.pk if contrato else None,
+        unidade_id=unidade_id,
+        target_user_ids=sorted(recipients.keys()),
+        target_roles=list(papeis_destino) + (list(CONTRACTOR_MANAGER_ROLES) if incluir_gestores_contratada else []),
+        priority=priority,
+    )
 
 
 def _atualizar_pausa_sla(obj, antigo_status: str, novo_status: str) -> None:
@@ -412,6 +433,9 @@ def abrir_chamado_unidade(
             link=f'/contrato-portal/chamados/{chamado.pk}/',
             papeis_destino=('SUPERVISOR_CONTRATO', 'SECRETARIO_SAUDE'),
             unidade_id=unidade.pk if unidade else None,
+            chamado_id=chamado.pk,
+            event_type='chamado.criado',
+            priority=chamado.prioridade,
         )
     else:
         notificar_usuarios_contrato(
@@ -420,8 +444,12 @@ def abrir_chamado_unidade(
             titulo=f'Chamado pronto para assistência · {chamado.numero}',
             mensagem=chamado.titulo,
             link=f'/chamados/{chamado.pk}/',
-            papeis_destino=('GERENTE_ASSISTENCIA',),
+            papeis_destino=('GERENTE_ASSISTENCIA', 'PLANEJADOR', 'ATENDIMENTO'),
+            unidade_id=unidade.pk if unidade else None,
             incluir_gestores_contratada=True,
+            chamado_id=chamado.pk,
+            event_type='chamado.liberado',
+            priority=chamado.prioridade,
         )
     return chamado
 
@@ -465,6 +493,9 @@ def reenviar_chamado_unidade(user, chamado_id: int, *, titulo: str = '', descric
         link=f'/contrato-portal/chamados/{chamado.pk}/',
         papeis_destino=('SUPERVISOR_CONTRATO',),
         unidade_id=chamado.unidade_id,
+        chamado_id=chamado.pk,
+        event_type='chamado.reenviado',
+        priority=chamado.prioridade,
     )
     return chamado
 
@@ -526,9 +557,12 @@ def decidir_chamado_supervisor(user, chamado_id: int, acao: str, motivo: str = '
             titulo=f'Chamado aprovado para assistência · {chamado.numero}',
             mensagem=f'{chamado.titulo} ({chamado.unidade or chamado.cliente})',
             link=f'/chamados/{chamado.pk}/',
-            papeis_destino=('GERENTE_ASSISTENCIA', 'SECRETARIO_SAUDE'),
+            papeis_destino=('GERENTE_ASSISTENCIA', 'PLANEJADOR', 'ATENDIMENTO', 'SECRETARIO_SAUDE'),
             unidade_id=chamado.unidade_id,
             incluir_gestores_contratada=True,
+            chamado_id=chamado.pk,
+            event_type='chamado.liberado',
+            priority=chamado.prioridade,
         )
     else:
         notificar_usuarios_contrato(
@@ -539,6 +573,9 @@ def decidir_chamado_supervisor(user, chamado_id: int, acao: str, motivo: str = '
             link=f'/contrato-portal/chamados/{chamado.pk}/',
             papeis_destino=('DIRETOR_HOSPITAL', 'GERENTE_UBS', 'SECRETARIO_SAUDE'),
             unidade_id=chamado.unidade_id,
+            chamado_id=chamado.pk,
+            event_type='chamado.devolvido' if novo_status == 'DEVOLVIDO_UNIDADE' else 'chamado.rejeitado',
+            priority=chamado.prioridade,
         )
     return chamado
 
@@ -612,6 +649,10 @@ def despachar_assistencia(
         link=f'/contrato-portal/chamados/{chamado.pk}/',
         papeis_destino=('DIRETOR_HOSPITAL', 'GERENTE_UBS', 'SUPERVISOR_CONTRATO'),
         unidade_id=chamado.unidade_id,
+        chamado_id=chamado.pk,
+        ordem_id=ordem.pk,
+        event_type='os.atribuida',
+        priority=ordem.prioridade,
     )
     return ordem
 
@@ -688,6 +729,10 @@ def aceitar_unidade(
             papeis_destino=('SUPERVISOR_CONTRATO', 'SECRETARIO_SAUDE', 'GERENTE_ASSISTENCIA'),
             unidade_id=chamado.unidade_id,
             incluir_gestores_contratada=True,
+            chamado_id=chamado.pk,
+            ordem_id=chamado.ordem_id,
+            event_type='chamado.aceito',
+            priority=chamado.prioridade,
         )
         return chamado
 
@@ -718,6 +763,10 @@ def aceitar_unidade(
             papeis_destino=('GERENTE_ASSISTENCIA', 'SUPERVISOR_CONTRATO', 'SECRETARIO_SAUDE'),
             unidade_id=chamado.unidade_id,
             incluir_gestores_contratada=True,
+            chamado_id=chamado.pk,
+            ordem_id=chamado.ordem_id,
+            event_type='chamado.contestado',
+            priority='ALTA',
         )
         return chamado
 

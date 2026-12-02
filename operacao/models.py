@@ -836,3 +836,7 @@ from .contract_governance_models import (  # noqa: E402,F401
     VinculoUsuarioContrato,
     EventoFluxoContratual,
 )
+from .realtime_models import (  # noqa: E402,F401
+    RealtimeEvent,
+    PushSubscription,
+)

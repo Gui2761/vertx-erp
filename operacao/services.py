@@ -61,7 +61,19 @@ def salvar_chamado(user, form, request_id=None, portal=False):
         gs.audit(user, 'CHAMADO_ANEXO', document, {'chamado': call.pk, 'sha256': document.sha256})
     gs.audit(user, 'CHAMADO_SALVO', call, {'origem': call.origem, 'prazo': str(call.prazo or '')})
     from .notifications import deliver
-    deliver(f'chamado-novo:{call.pk}', 'Novo chamado técnico', call.titulo, ['ADMIN', 'GESTOR'], f'/chamados/{call.pk}/')
+    deliver(
+        f'chamado-novo:{call.pk}',
+        f'Novo chamado técnico · {call.numero}',
+        f'{call.titulo} ({call.unidade or call.cliente})',
+        ['ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'PLANEJADOR', 'ATENDIMENTO'],
+        f'/chamados/{call.pk}/',
+        call.tecnico.usuario if call.tecnico_id and call.tecnico.usuario_id else None,
+        event_type='chamado.criado',
+        chamado_id=call.pk,
+        contrato_id=call.contrato_id,
+        unidade_id=call.unidade_id,
+        priority=call.prioridade,
+    )
     return call
 
 
@@ -148,6 +160,10 @@ def sincronizar_chamado(user, order):
                 link=f'/contrato-portal/chamados/{call.pk}/',
                 papeis_destino=('DIRETOR_HOSPITAL', 'GERENTE_UBS', 'SUPERVISOR_CONTRATO', 'SECRETARIO_SAUDE'),
                 unidade_id=call.unidade_id,
+                chamado_id=call.pk,
+                ordem_id=order.pk,
+                event_type='chamado.aguardando_aceite',
+                priority=call.prioridade,
             )
 
 

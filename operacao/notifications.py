@@ -5,24 +5,129 @@ from platform_core.context import current_organization
 from platform_core.models import OrganizationMembership
 from .models import Notificacao
 
-def deliver(key, title, message, roles, link='', assigned=None, occurrence=None):
+def deliver(
+    key,
+    title,
+    message,
+    roles,
+    link='',
+    assigned=None,
+    occurrence=None,
+    *,
+    emit_realtime=True,
+    event_type='notificacao.criada',
+    ordem_id=None,
+    chamado_id=None,
+    contrato_id=None,
+    unidade_id=None,
+    priority='NORMAL',
+):
     org = current_organization()
-    recipients = OrganizationMembership.objects.filter(organization=org, status='ATIVO', user__is_active=True, role__in=roles, erp_accesses__erp__code='assistencia', erp_accesses__enabled=True).select_related('user')
+    recipients = OrganizationMembership.objects.filter(
+        organization=org,
+        status='ATIVO',
+        user__is_active=True,
+        role__in=roles,
+        erp_accesses__erp__code='assistencia',
+        erp_accesses__enabled=True,
+    ).select_related('user')
+    recipient_ids = set()
     for member in recipients.distinct():
+        recipient_ids.add(member.user_id)
         if occurrence:
-            Notificacao.objects.update_or_create(usuario=member.user,chave=key,defaults={'titulo':title[:180],'mensagem':message,'link':link,'ocorrencia_estoque':occurrence})
+            Notificacao.objects.update_or_create(
+                usuario=member.user,
+                chave=key,
+                defaults={'titulo': title[:180], 'mensagem': message, 'link': link, 'ocorrencia_estoque': occurrence},
+            )
         else:
-            Notificacao.objects.get_or_create(usuario=member.user, chave=key, defaults={'titulo': title[:180], 'mensagem': message, 'link': link})
-    if assigned and assigned.is_active and assigned.memberships.filter(organization=org, status='ATIVO', role='TECNICO', erp_accesses__enabled=True, erp_accesses__erp__code='assistencia').exists():
-        Notificacao.objects.get_or_create(usuario=assigned, chave=key, defaults={'titulo': title[:180], 'mensagem': message, 'link': link})
+            Notificacao.objects.get_or_create(
+                usuario=member.user,
+                chave=key,
+                defaults={'titulo': title[:180], 'mensagem': message, 'link': link},
+            )
+    if (
+        assigned
+        and assigned.is_active
+        and assigned.memberships.filter(
+            organization=org,
+            status='ATIVO',
+            erp_accesses__enabled=True,
+            erp_accesses__erp__code='assistencia',
+        ).exists()
+    ):
+        recipient_ids.add(assigned.pk)
+        Notificacao.objects.get_or_create(
+            usuario=assigned,
+            chave=key,
+            defaults={'titulo': title[:180], 'mensagem': message, 'link': link},
+        )
+    if emit_realtime and org is not None:
+        from .realtime import emit_realtime_event
+        emit_realtime_event(
+            organization=org,
+            dedup_key=f'notif:{key}',
+            event_type=event_type,
+            title=title[:180],
+            message=message,
+            link=link,
+            ordem_id=ordem_id,
+            chamado_id=chamado_id,
+            contrato_id=contrato_id,
+            unidade_id=unidade_id,
+            target_user_ids=sorted(recipient_ids),
+            target_roles=list(roles),
+            priority=priority,
+        )
 
 def event(user, action, instance):
     label = instance._meta.model_name
     key = f'{instance._meta.label}:{instance.pk}:{action}:{getattr(instance,"revisao",0)}'
-    if label == 'ordemservico' and action in ['CRIACAO', 'ATRIBUICAO', 'ALTERACAO', 'ALTERACAO_APOS_REABERTURA', 'PLANEJAMENTO']:
-        deliver(key, 'OS atribuída', str(instance), ['ADMIN', 'GESTOR'], f'/ordens/{instance.pk}/', instance.tecnico.usuario if instance.tecnico_id else None)
-        for auxiliary in instance.auxiliares.filter(ativo=True, usuario__isnull=False):
-            deliver(key, 'OS atribuída à equipe', str(instance), [], f'/ordens/{instance.pk}/', auxiliary.usuario)
+    if label == 'ordemservico' and action in [
+        'CRIACAO',
+        'ATRIBUICAO',
+        'ALTERACAO',
+        'ALTERACAO_APOS_REABERTURA',
+        'PLANEJAMENTO',
+        'INICIO',
+        'FINALIZACAO',
+        'REABERTURA',
+        'REGULARIZACAO_VINCULO',
+    ]:
+        ev_type = 'os.atribuida' if action in ['CRIACAO', 'ATRIBUICAO', 'PLANEJAMENTO'] else 'os.atualizada'
+        ev_title = (
+            f'Nova OS {getattr(instance, "numero", "")}'.strip()
+            if action == 'CRIACAO'
+            else f'OS atualizada · {getattr(instance, "numero", "")}'.strip()
+        )
+        msg = f'{instance.cliente} · {instance.unidade or "Sem unidade"} · {instance.defeito[:90] if instance.defeito else ""}'.strip(' ·')
+        deliver(
+            key,
+            ev_title if action in ('CRIACAO', 'PLANEJAMENTO', 'ATRIBUICAO') else 'OS atualizada',
+            msg or str(instance),
+            ['ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'PLANEJADOR', 'ATENDIMENTO'],
+            f'/ordens/{instance.pk}/',
+            instance.tecnico.usuario if instance.tecnico_id and instance.tecnico.usuario_id else None,
+            event_type=ev_type,
+            ordem_id=instance.pk,
+            contrato_id=getattr(instance, 'contrato_id', None),
+            unidade_id=getattr(instance, 'unidade_id', None),
+            priority=getattr(instance, 'prioridade', 'NORMAL'),
+        )
+        for idx, auxiliary in enumerate(instance.auxiliares.filter(ativo=True, usuario__isnull=False), start=1):
+            deliver(
+                f'{key}:aux:{auxiliary.usuario_id}',
+                'OS atribuída à equipe',
+                msg or str(instance),
+                [],
+                f'/ordens/{instance.pk}/',
+                auxiliary.usuario,
+                event_type=ev_type,
+                ordem_id=instance.pk,
+                contrato_id=getattr(instance, 'contrato_id', None),
+                unidade_id=getattr(instance, 'unidade_id', None),
+                priority=getattr(instance, 'prioridade', 'NORMAL'),
+            )
     if label == 'orcamento' and action in ['ORCAMENTO_APROVADO', 'ORCAMENTO_RECUSADO']:
         deliver(key, action.replace('_', ' ').capitalize(), str(instance), ['ADMIN', 'GESTOR'], f'/orcamentos/{instance.pk}/')
 

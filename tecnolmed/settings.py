@@ -80,7 +80,7 @@ MIDDLEWARE = [
     "platform_core.security_middleware.HackerProbeBlockerMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "platform_core.security_middleware.SecurityHeadersMiddleware",
-    "django.middleware.gzip.GZipMiddleware",
+    "platform_core.middleware.SmartGZipMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -236,3 +236,8 @@ FISCAL_NFSE_GATEWAY_LIVE = config("FISCAL_NFSE_GATEWAY_LIVE", default=not _RUNNI
 NUVEM_FISCAL_CLIENT_ID = config("NUVEM_FISCAL_CLIENT_ID", default="")
 NUVEM_FISCAL_CLIENT_SECRET = config("NUVEM_FISCAL_CLIENT_SECRET", default="")
 FOCUS_NFE_TOKEN = config("FOCUS_NFE_TOKEN", default="")
+
+# Web Push (VAPID) e sincronização SSE em tempo real
+VAPID_PUBLIC_KEY = config("VAPID_PUBLIC_KEY", default="")
+VAPID_PRIVATE_KEY = config("VAPID_PRIVATE_KEY", default="")
+VAPID_SUBJECT = config("VAPID_SUBJECT", default="mailto:suporte@vertyxerp.com.br")

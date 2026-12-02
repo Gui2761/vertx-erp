@@ -1,11 +1,21 @@
 from django.contrib.auth.views import redirect_to_login
 from django.core.exceptions import PermissionDenied
 from django.http import HttpResponseForbidden
+from django.middleware.gzip import GZipMiddleware
 from django.shortcuts import redirect
 from django.urls import reverse
 from .context import tenant_context
 from .models import OrganizationMembership
 from .access import erp_code_for_path, require_erp
+
+
+class SmartGZipMiddleware(GZipMiddleware):
+    """Evita buffer de compressão em streams Server-Sent Events (SSE)."""
+
+    def process_response(self, request, response):
+        if 'text/event-stream' in response.get('Content-Type', ''):
+            return response
+        return super().process_response(request, response)
 
 PUBLIC_COMMERCIAL_PATHS = {'/', '/planos/', '/demonstracao/', '/contato/', '/solicitacao-recebida/', '/suporte/', '/termos/', '/privacidade/', '/login/', '/cadastro/', '/cadastro/confirmacao/', '/cadastro/primeiro-acesso/', '/robots.txt'}
 
@@ -206,5 +216,8 @@ class OrganizationMiddleware:
             with tenant_context(request.organization):
                 response = self.get_response(request)
         if request.path != '/health/' and not request.path.startswith(('/static/', '/sw.js')) and 'manifest' not in request.path:
-            response['Cache-Control'] = 'private, no-store'
+            if 'text/event-stream' in response.get('Content-Type', ''):
+                response['Cache-Control'] = 'no-cache, no-store, no-transform'
+            else:
+                response['Cache-Control'] = 'private, no-store'
         return response

@@ -53,6 +53,7 @@ def route_allowed(match):
             'conhecimento_novo', 'conhecimento_editar',
             'plano_lista', 'plano_detalhe', 'documento_lista', 'documento_detalhe',
             'documento_novo', 'documento_arquivo', 'notificacoes', 'notificacao_lida',
+            'realtime_stream', 'realtime_updates', 'push_config', 'push_subscribe', 'push_unsubscribe',
             'os_acao', 'os_necessidade', 'necessidades', 'ponto_home', 'ponto_mirror', 'ponto_overtime',
             'manifest', 'worker', 'technician_manifest', 'technician_worker',
         }
