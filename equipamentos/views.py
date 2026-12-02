@@ -20,6 +20,14 @@ class EquipamentoListView(LoginRequiredMixin, generic.ListView):
     context_object_name = "equipamentos"
     paginate_by = 20
 
+    def dispatch(self, request, *args, **kwargs):
+        from django.core.exceptions import PermissionDenied
+        from operacao.contract_governance import is_contracting_role
+        from platform_core.access import effective_role
+        if is_contracting_role(request.user) or effective_role(request.user) == 'CLIENTE':
+            raise PermissionDenied('Use o Portal Contratual para consultar os equipamentos autorizados.')
+        return super().dispatch(request, *args, **kwargs)
+
     def get_queryset(self):
         qs = Equipamento.objects.select_related("cliente", "unidade", "categoria")
         from operacao.technician_access import scoped_records
@@ -51,6 +59,14 @@ class EquipamentoDetailView(LoginRequiredMixin, generic.DetailView):
     template_name = "equipamentos/equipamento_detail.html"
     context_object_name = "equipamento"
 
+    def dispatch(self, request, *args, **kwargs):
+        from django.core.exceptions import PermissionDenied
+        from operacao.contract_governance import is_contracting_role
+        from platform_core.access import effective_role
+        if is_contracting_role(request.user) or effective_role(request.user) == 'CLIENTE':
+            raise PermissionDenied('Use o Portal Contratual para consultar os equipamentos autorizados.')
+        return super().dispatch(request, *args, **kwargs)
+
     def get_queryset(self):
         from operacao.technician_access import scoped_records
         return scoped_records(self.request.user, super().get_queryset(), 'equipamento')
@@ -64,7 +80,7 @@ class EquipamentoDetailView(LoginRequiredMixin, generic.DetailView):
 
 
 class EquipamentoCreateView(LoginRequiredMixin, PerfilRequeridoMixin, generic.CreateView):
-    perfis_permitidos = ('ADMIN', 'GESTOR')
+    perfis_permitidos = ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA')
     model = Equipamento
     form_class = EquipamentoForm
     template_name = "equipamentos/equipamento_form.html"
@@ -81,7 +97,7 @@ class EquipamentoCreateView(LoginRequiredMixin, PerfilRequeridoMixin, generic.Cr
 
 
 class EquipamentoUpdateView(LoginRequiredMixin, PerfilRequeridoMixin, generic.UpdateView):
-    perfis_permitidos = ('ADMIN', 'GESTOR')
+    perfis_permitidos = ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA')
     model = Equipamento
     form_class = EquipamentoForm
     template_name = "equipamentos/equipamento_form.html"
@@ -112,6 +128,9 @@ class EquipamentoQrRedirectView(EquipamentoDetailView):
 
     def get(self, request, *args, **kwargs):
         from platform_core.access import effective_role
+        from operacao.contract_governance import is_contracting_role
+        if is_contracting_role(request.user):
+            return redirect('operacao:contrato_equipamentos')
         if effective_role(request.user) == 'CLIENTE':
             from operacao.permissions import portal_clients
             row = get_object_or_404(Equipamento.objects.filter(cliente_id__in=portal_clients(request.user)), codigo_publico=kwargs['codigo_publico'])
@@ -121,7 +140,7 @@ class EquipamentoQrRedirectView(EquipamentoDetailView):
 @login_required
 def etiqueta(request, pk):
     from platform_core.access import require_erp
-    require_erp(request.user, roles=['ADMIN', 'GESTOR', 'TECNICO', 'ESTOQUE'])
+    require_erp(request.user, roles=['ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'TECNICO', 'ESTOQUE'])
     row = get_object_or_404(Equipamento, pk=pk)
     return render(request, 'equipamentos/etiqueta.html', {'equipamento': row})
 
@@ -129,6 +148,11 @@ def etiqueta(request, pk):
 @login_required
 def unidades_por_cliente(request):
     """Endpoint simples usado via HTMX para popular o combo de unidades."""
+    from django.core.exceptions import PermissionDenied
+    from operacao.contract_governance import is_contracting_role
+    from platform_core.access import effective_role
+    if is_contracting_role(request.user) or effective_role(request.user) == 'CLIENTE':
+        raise PermissionDenied('Acesso restrito aos colaboradores internos da operação.')
     cliente_id = request.GET.get("cliente")
     unidades = Unidade.objects.filter(cliente_id=cliente_id, ativo=True) if cliente_id and cliente_id.isdigit() else []
     return JsonResponse(
@@ -137,7 +161,7 @@ def unidades_por_cliente(request):
 
 
 class CategoriaCreateView(LoginRequiredMixin, PerfilRequeridoMixin, generic.CreateView):
-    perfis_permitidos = ('ADMIN', 'GESTOR')
+    perfis_permitidos = ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA')
     model = CategoriaEquipamento
     form_class = CategoriaForm
     template_name = 'ordens/form.html'
@@ -153,7 +177,7 @@ class CategoriaCreateView(LoginRequiredMixin, PerfilRequeridoMixin, generic.Crea
 
 
 class CategoriaUpdateView(LoginRequiredMixin, PerfilRequeridoMixin, generic.UpdateView):
-    perfis_permitidos = ('ADMIN', 'GESTOR')
+    perfis_permitidos = ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA')
     model = CategoriaEquipamento
     form_class = CategoriaForm
     template_name = 'ordens/form.html'

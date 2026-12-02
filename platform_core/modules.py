@@ -173,8 +173,8 @@ CAPABILITIES = {
     'fiscal_cancelar': ('fiscal', ('ADMIN', 'GESTOR', 'FINANCEIRO')),
     'fiscal_configurar': ('fiscal', ('ADMIN', 'GESTOR')),
     'fiscal_gerenciar_credenciais': ('fiscal', ('ADMIN',)),
-    'estoque': ('estoque', ('ADMIN', 'GESTOR', 'ESTOQUE', 'TECNICO')),
-    'estoque_escrever': ('estoque', ('ADMIN', 'GESTOR', 'ESTOQUE')),
+    'estoque': ('estoque', ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'ESTOQUE', 'TECNICO')),
+    'estoque_escrever': ('estoque', ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'ESTOQUE')),
     'inventario_aprovar': ('estoque', ('ADMIN', 'GESTOR')),
     'compras': ('compras', ('ADMIN', 'GESTOR', 'ESTOQUE', 'COMPRAS')),
     'pdv': ('pdv', ('ADMIN', 'GESTOR', 'PDV')),
@@ -185,24 +185,29 @@ CAPABILITIES = {
     'devolucao': ('pdv', ('ADMIN', 'GESTOR')),
     'caixa_supervisor': ('pdv', ('ADMIN', 'GESTOR', 'FINANCEIRO')),
     'rh': ('rh', ('ADMIN', 'GESTOR', 'RH')),
-    'ponto': ('ponto', ('ADMIN', 'GESTOR', 'TECNICO', 'ESTOQUE', 'PDV', 'VENDEDOR', 'COMPRAS', 'FINANCEIRO', 'RH', 'PLANEJADOR', 'ATENDIMENTO', 'CONTABILIDADE')),
+    'ponto': ('ponto', ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'TECNICO', 'ESTOQUE', 'PDV', 'VENDEDOR', 'COMPRAS', 'FINANCEIRO', 'RH', 'PLANEJADOR', 'ATENDIMENTO', 'CONTABILIDADE')),
     'ajuste_ponto': ('ponto', ('ADMIN', 'GESTOR', 'RH')),
     'config_empresa': ('', ('ADMIN',)),
     'executivo': ('', ('ADMIN','GESTOR')),
     'credito_cliente': ('', ('ADMIN','GESTOR')),
     'financeiro': ('financeiro', ('ADMIN', 'GESTOR', 'FINANCEIRO', 'CONTABILIDADE')),
     'financeiro_escrever': ('financeiro', ('ADMIN', 'GESTOR', 'FINANCEIRO')),
-    'contratos': ('contratos', ('ADMIN', 'GESTOR')),
+    'contratos': ('contratos', ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA')),
     'pricing_consultar': ('', ('ADMIN', 'GESTOR', 'FINANCEIRO', 'VENDEDOR', 'CONTABILIDADE')),
     'pricing_escrever': ('', ('ADMIN', 'GESTOR', 'FINANCEIRO')),
     'licita_consultar': ('', ('ADMIN', 'GESTOR', 'FINANCEIRO', 'VENDEDOR')),
     'licita_escrever': ('', ('ADMIN', 'GESTOR', 'VENDEDOR')),
     'orcamentos': ('pdv', ('ADMIN', 'GESTOR')),
-    'planejamento': ('assistencia', ('ADMIN', 'GESTOR', 'TECNICO', 'PLANEJADOR', 'ATENDIMENTO')),
-    'operacional': ('assistencia', ('ADMIN', 'GESTOR', 'TECNICO')),
-    'gestao': ('assistencia', ('ADMIN', 'GESTOR')),
+    'planejamento': ('assistencia', ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'TECNICO', 'PLANEJADOR', 'ATENDIMENTO')),
+    'operacional': ('assistencia', ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'TECNICO')),
+    'gestao': ('assistencia', ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA')),
     'portal': ('portal', ('CLIENTE',)),
-    'relatorios': ('', ('ADMIN', 'GESTOR', 'TECNICO', 'ESTOQUE', 'FINANCEIRO', 'CONTABILIDADE')),
+    'contrato_portal': ('assistencia', ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'SECRETARIO_SAUDE', 'SUPERVISOR_CONTRATO', 'DIRETOR_HOSPITAL', 'GERENTE_UBS')),
+    'contrato_dashboard': ('assistencia', ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'SECRETARIO_SAUDE', 'SUPERVISOR_CONTRATO')),
+    'contrato_supervisao': ('assistencia', ('ADMIN', 'GESTOR', 'SUPERVISOR_CONTRATO')),
+    'contrato_unidade_solicitar': ('assistencia', ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'SUPERVISOR_CONTRATO', 'DIRETOR_HOSPITAL', 'GERENTE_UBS')),
+    'contrato_escopo_gerenciar': ('assistencia', ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'SUPERVISOR_CONTRATO')),
+    'relatorios': ('', ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'TECNICO', 'ESTOQUE', 'FINANCEIRO', 'CONTABILIDADE')),
 }
 
 MODULE_IMPLIED_BY = {
@@ -482,6 +487,21 @@ def has_capability(user, code, roles=None):
         'credito_cliente','financeiro','financeiro_escrever','contratos','orcamentos','gestao',
     }:
         return False
+    if membership.role == 'GERENTE_ASSISTENCIA' and code in {
+        'financeiro','financeiro_escrever','config_empresa','executivo','credito_cliente',
+        'pdv','operar_pdv','central_vendedor','pdv_cliente_cadastrar','desconto_supervisor',
+        'devolucao','caixa_supervisor','pricing_consultar','pricing_escrever',
+        'licita_consultar','licita_escrever','orcamentos','inventario_aprovar',
+    }:
+        return False
+    if membership.role in {'SECRETARIO_SAUDE', 'SUPERVISOR_CONTRATO', 'DIRETOR_HOSPITAL', 'GERENTE_UBS'}:
+        allowed_contract_caps = {
+            'SECRETARIO_SAUDE': {'contrato_portal', 'contrato_dashboard'},
+            'SUPERVISOR_CONTRATO': {'contrato_portal', 'contrato_dashboard', 'contrato_supervisao', 'contrato_unidade_solicitar', 'contrato_escopo_gerenciar'},
+            'DIRETOR_HOSPITAL': {'contrato_portal', 'contrato_unidade_solicitar'},
+            'GERENTE_UBS': {'contrato_portal', 'contrato_unidade_solicitar'},
+        }
+        return code in allowed_contract_caps[membership.role] and module_enabled(CAPABILITIES.get(code, ('assistencia',))[0])
     module, defaults = CAPABILITIES.get(code, ('', roles or ()))
     if not module_enabled(module):
         return False

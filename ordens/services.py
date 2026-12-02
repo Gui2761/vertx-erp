@@ -10,7 +10,7 @@ from platform_core.context import current_organization
 
 
 def gestor(user):
-    return has_erp_access(user) and effective_role(user) in ['ADMIN', 'GESTOR']
+    return has_erp_access(user) and effective_role(user) in ['ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA']
 
 
 def autorizar(user, ordem=None, administrativo=False):
@@ -79,7 +79,7 @@ def snapshot(ordem, final=None):
         'organization': {'id': str(ordem.organization.public_id), 'nome': ordem.organization.display_name, 'razao_social': ordem.organization.razao_social, 'cnpj': ordem.organization.cnpj_formatado, 'email': ordem.organization.email, 'telefone': ordem.organization.telefone, 'details': ordem.organization.document_details, 'logo_key': ordem.organization.logo_key},
         'numero': ordem.numero, 'codigo': str(ordem.codigo), 'ciclo': ordem.ciclo, 'pdf_modelo': 2,
         'status': 'Finalizada' if final else ordem.get_status_display(),
-        'setor': equipamento.setor or (unidade.setor if unidade else ''),
+        'setor': (equipamento.setor if equipamento else '') or (unidade.setor if unidade else ''),
         'responsavel': unidade.responsavel_local if unidade and unidade.responsavel_local else cliente.responsavel,
         'condicao_final': ordem.get_condicao_final_display() if ordem.condicao_final else 'Não registrada no atendimento',
         'pendencias': '\n'.join(filter(None,[ordem.pendencias_tecnicas]+[f"{r['item']}: {r.get('observacao', '')}" for r in ordem.checklist if not r.get('concluido')])),
@@ -89,9 +89,13 @@ def snapshot(ordem, final=None):
         'cliente_telefone': cliente.telefone, 'cliente_email': cliente.email,
         'unidade_id': unidade.pk if unidade else None, 'unidade': str(unidade) if unidade else 'Sem unidade',
         'local': endereco(unidade) if unidade else endereco(cliente),
-        'equipamento_id': equipamento.pk, 'equipamento': equipamento.nome,
-        'patrimonio': equipamento.patrimonio or equipamento.codigo_interno, 'serie': equipamento.numero_serie,
-        'fabricante': equipamento.fabricante, 'modelo': equipamento.modelo,
+        'equipamento_id': equipamento.pk if equipamento else None,
+        'equipamento': equipamento.nome if equipamento else 'Atendimento sem equipamento vinculado',
+        'patrimonio': (equipamento.patrimonio or equipamento.codigo_interno) if equipamento else '',
+        'serie': equipamento.numero_serie if equipamento else '',
+        'fabricante': equipamento.fabricante if equipamento else '',
+        'modelo': equipamento.modelo if equipamento else '',
+        'equipamento_vinculo_pendente': bool(ordem.equipamento_vinculo_pendente),
         'tecnico_id': tecnico.pk if tecnico else None, 'tecnico': tecnico.nome if tecnico else 'Não atribuído', 'registro_profissional': tecnico.registro_profissional if tecnico else '',
         'tipo': ordem.get_tipo_atendimento_display(), 'defeito': ordem.defeito,
         'diagnostico': ordem.diagnostico, 'servico_executado': ordem.servico_executado,
@@ -150,8 +154,13 @@ def aplicar_modelo_checklist(ordem):
         return
     model = ordem.modelo_checklist
     equipment = ordem.equipamento
-    if not model.ativo or any(expected and str(actual).casefold() != str(expected).casefold() for expected, actual in [(model.categoria_id, equipment.categoria_id), (model.tipo_equipamento, equipment.tipo), (model.fabricante, equipment.fabricante), (model.modelo, equipment.modelo), (model.tipo_servico, ordem.tipo_atendimento)]):
-        raise ValidationError('Modelo de checklist não se aplica ao equipamento/serviço.')
+    if not model.ativo:
+        raise ValidationError('Modelo de checklist inativo.')
+    if equipment:
+        if any(expected and str(actual).casefold() != str(expected).casefold() for expected, actual in [(model.categoria_id, equipment.categoria_id), (model.tipo_equipamento, equipment.tipo), (model.fabricante, equipment.fabricante), (model.modelo, equipment.modelo), (model.tipo_servico, ordem.tipo_atendimento)]):
+            raise ValidationError('Modelo de checklist não se aplica ao equipamento/serviço.')
+    elif model.tipo_servico and model.tipo_servico.casefold() != str(ordem.tipo_atendimento).casefold():
+        raise ValidationError('Modelo de checklist não se aplica ao tipo de serviço.')
     # Execução tem sua própria cópia; editar o modelo jamais reescreve respostas.
     if not ordem.checklist:
         ordem.checklist = copy.deepcopy(model.itens)
@@ -169,11 +178,57 @@ def criar(user, form):
     from operacao.planning_services import lock_planning, validate_conflicts
     lock_planning()
     ordem = form.save(commit=False)
+    if ordem.contrato_id and getattr(ordem.contrato, 'sla_horas', None):
+        ordem.contrato_sla_horas = ordem.contrato.sla_horas
+        if not ordem.prazo:
+            ordem.prazo = timezone.now() + timezone.timedelta(hours=ordem.contrato.sla_horas)
     validate_conflicts(user,ordem, auxiliary_ids=[tech.pk for tech in form.cleaned_data.get('auxiliares', [])])
     ordem.save()
     salvar_equipe(user, ordem, form.cleaned_data.get('auxiliares', []))
     aplicar_modelo_checklist(ordem)
     auditar(ordem, user, 'CRIACAO', snapshot(ordem))
+    return ordem
+
+
+@transaction.atomic
+def regularizar_vinculo_equipamento_os(user, ordem_id, *, equipamento_id=None, unidade_id=None, vincular_na_unidade=True):
+    """Permite regularizar posteriormente o vínculo entre OS, unidade e equipamento."""
+    from equipamentos.models import Equipamento
+    from clientes.models import Unidade
+    from operacao.contract_governance_models import EventoFluxoContratual
+
+    ordem = OrdemServico.objects.select_for_update().get(pk=ordem_id)
+    autorizar(user, ordem)
+    if ordem.status in ['FINALIZADA', 'APROVADA', 'FATURADA', 'CANCELADA']:
+        raise ValidationError('OS encerrada exige reabertura antes de regularizar cadastro.')
+
+    old_eq, old_un = ordem.equipamento_id, ordem.unidade_id
+    if unidade_id:
+        ordem.unidade = Unidade.objects.get(pk=unidade_id, cliente=ordem.cliente)
+    if equipamento_id:
+        eq = Equipamento.objects.get(pk=equipamento_id, cliente=ordem.cliente)
+        if vincular_na_unidade and ordem.unidade_id and not eq.unidade_id:
+            eq.unidade = ordem.unidade
+            eq.save()
+        ordem.equipamento = eq
+    elif vincular_na_unidade and ordem.equipamento_id and ordem.unidade_id and not ordem.equipamento.unidade_id:
+        eq = ordem.equipamento
+        eq.unidade = ordem.unidade
+        eq.save()
+    ordem.revisao += 1
+    ordem.save()
+    auditar(ordem, user, 'VINCULO_REGULARIZADO', {'equipamento': {'anterior': old_eq, 'posterior': ordem.equipamento_id}, 'unidade': {'anterior': old_un, 'posterior': ordem.unidade_id}})
+    if ordem.contrato_id:
+        EventoFluxoContratual.objects.create(
+            ordem=ordem,
+            contrato=ordem.contrato,
+            usuario=user,
+            papel=effective_role(user),
+            acao='VINCULO_REGULARIZADO',
+            status_anterior=ordem.status,
+            status_posterior=ordem.status,
+            observacao=f'Vínculo regularizado (Unidade #{ordem.unidade_id} / Equipamento #{ordem.equipamento_id}).',
+        )
     return ordem
 
 
@@ -312,7 +367,7 @@ def finalizar(user, pk, conferencia_id, data):
         if not plan.ultima_execucao or completed > plan.ultima_execucao:
             plan.ultima_execucao = completed
             plan.save()
-    if ordem.tipo_atendimento in ['PREVENTIVA', 'CALIBRACAO']:
+    if ordem.equipamento_id and ordem.tipo_atendimento in ['PREVENTIVA', 'CALIBRACAO']:
         equipment = ordem.equipamento
         date = timezone.localdate(ordem.conclusao)
         field = 'data_ultima_preventiva' if ordem.tipo_atendimento == 'PREVENTIVA' else 'data_ultima_calibracao'

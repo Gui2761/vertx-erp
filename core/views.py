@@ -13,6 +13,12 @@ class PainelView(LoginRequiredMixin, TemplateView):
     def get(self, request, *args, **kwargs):
         from django.shortcuts import redirect
         role = request.membership.role if request.membership else ''
+        if role == 'SECRETARIO_SAUDE':
+            return redirect('operacao:contrato_dashboard')
+        if role in ('SUPERVISOR_CONTRATO', 'DIRETOR_HOSPITAL', 'GERENTE_UBS'):
+            return redirect('operacao:contrato_portal')
+        if role == 'CLIENTE':
+            return redirect('operacao:portal')
         if role == 'TECNICO':
             return redirect('operacao:tecnico')
         if role in ['PLANEJADOR','ATENDIMENTO']:

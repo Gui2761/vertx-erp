@@ -1,0 +1,62 @@
+{% extends 'base.html' %}
+{% block title %}Equipamentos das Unidades · Portal Contratual{% endblock %}
+{% block content %}
+<main class="container-fluid py-3">
+  <div class="d-flex align-items-center justify-content-between mb-3">
+    <h1 class="h3 mb-0">Equipamentos Patrimoniais das Unidades</h1>
+    <a class="btn btn-outline-secondary btn-sm" href="{% url 'operacao:contrato_portal' %}">Voltar ao Portal</a>
+  </div>
+
+  {% if can_create %}
+  <form method="post" class="card card-body mb-4 shadow-sm">
+    {% csrf_token %}
+    <h2 class="h6 mb-2">Cadastrar Equipamento em Unidade Autorizada</h2>
+    <div class="row g-2 align-items-end">
+      <div class="col-md-3">
+        <select name="contrato_id" class="form-select form-select-sm" required>
+          {% for c in contratos %}<option value="{{ c.pk }}">{{ c.numero }} · {{ c.cliente }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <select name="unidade_id" class="form-select form-select-sm">
+          <option value="">Sem vínculo prévio</option>
+          {% for u in unidades %}<option value="{{ u.pk }}">{{ u.nome }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3"><input type="text" name="nome" class="form-control form-control-sm" placeholder="Nome do equipamento" required></div>
+      <div class="col-md-2"><input type="text" name="numero_serie" class="form-control form-control-sm" placeholder="Série / Patrimônio"></div>
+      <div class="col-md-2"><button type="submit" class="btn btn-primary btn-sm w-100">Cadastrar</button></div>
+    </div>
+  </form>
+  {% endif %}
+
+  <div class="card shadow-sm">
+    <div class="table-responsive">
+      <table class="table table-hover table-sm mb-0">
+        <thead class="table-light">
+          <tr>
+            <th>Equipamento</th>
+            <th>Unidade (UBS / Hospital)</th>
+            <th>Categoria</th>
+            <th>Série / Patrimônio</th>
+            <th>Situação Operacional</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for eq in equipamentos %}
+          <tr>
+            <td><strong>{{ eq.nome }}</strong><div class="small text-secondary">{{ eq.fabricante }} {{ eq.modelo }}</div></td>
+            <td>{{ eq.unidade.nome|default:"Não vinculado a UBS" }}</td>
+            <td>{{ eq.categoria.nome }}</td>
+            <td class="small">{{ eq.numero_serie|default:"-" }} / {{ eq.patrimonio|default:"-" }}</td>
+            <td><span class="badge {% if eq.situacao_operacional == 'INOPERANTE' %}text-bg-danger{% elif eq.situacao_operacional == 'RESTRICAO' %}text-bg-warning{% else %}text-bg-success{% endif %}">{{ eq.get_situacao_operacional_display }}</span></td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="5" class="text-center text-secondary py-4">Nenhum equipamento disponível neste contrato/unidade.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</main>
+{% endblock %}

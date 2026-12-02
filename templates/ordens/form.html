@@ -1,2 +1,125 @@
 {% extends 'base.html' %}
-{% block content %}<main class="os-page"><h1>{{ titulo }}</h1><form method="post" enctype="multipart/form-data" class="card card-body">{% csrf_token %}{{ form.non_field_errors }}{% for field in form %}{% if field.is_hidden %}{{ field }}{% else %}<div class="mb-3"><label class="form-label" for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <span class="text-danger" title="Campo obrigatório">*</span>{% endif %}</label>{{ field }}{{ field.errors }}{% if field.help_text %}<small class="form-text text-muted">{{ field.help_text }}</small>{% endif %}</div>{% endif %}{% endfor %}<div class="os-actions"><button class="btn btn-primary">Salvar</button><a class="btn btn-outline-secondary" href="{% if ordem %}{% url 'ordens:detalhe' ordem.pk %}{% else %}{% url 'ordens:lista' %}{% endif %}">Voltar</a></div></form></main>{% endblock %}
+{% load static %}
+{% block content %}
+<main class="container-fluid py-3" style="max-width: 980px;">
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <div>
+      <h1 class="h3 mb-0">{{ titulo }}</h1>
+      <p class="small text-secondary mb-0">Preencha apenas os dados essenciais para abrir rapidamente. Campos técnicos avançados ficam recolhidos abaixo.</p>
+    </div>
+    <a class="btn btn-outline-secondary btn-sm" href="{% if ordem %}{% url 'ordens:detalhe' ordem.pk %}{% else %}{% url 'ordens:lista' %}{% endif %}">Voltar</a>
+  </div>
+
+  <form method="post" enctype="multipart/form-data" id="os-form-principal" class="card card-body shadow-sm">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    {% for field in form %}{% if field.is_hidden %}{{ field }}{% endif %}{% endfor %}
+
+    {% if not form.operacional %}
+    <div class="row g-3">
+      {% for field in form.essential_bound_fields %}
+      <div class="{% if field.name == 'defeito' %}col-12{% else %}col-md-6{% endif %}">
+        <label class="form-label fw-semibold" for="{{ field.id_for_label }}">
+          {{ field.label }}{% if field.field.required %} <span class="text-danger" title="Campo obrigatório">*</span>{% endif %}
+        </label>
+        {{ field }}
+        {{ field.errors }}
+        {% if field.name == 'equipamento' %}
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2">
+          <div class="form-check form-switch mb-0">
+            <input class="form-check-input" type="checkbox" id="id_incluir_sem_vinculo">
+            <label class="form-check-label small" for="id_incluir_sem_vinculo">Incluir equipamentos ainda não vinculados à unidade</label>
+          </div>
+          {% if can_quick_equipment %}
+          <button type="button" id="btn-toggle-equipamento-rapido" class="btn btn-outline-primary btn-sm py-0 px-2">
+            + Cadastrar equipamento rápido
+          </button>
+          {% endif %}
+        </div>
+        <div id="os-aviso-vinculo" class="alert alert-info py-2 px-3 small mt-2 mb-0 d-none">
+          <i class="bi bi-info-circle me-1"></i>A OS pode ser aberta sem vínculo prévio com a UBS/Hospital e regularizada depois por um usuário autorizado.
+        </div>
+        {% if can_quick_equipment %}
+        <div id="painel-equipamento-rapido" class="card card-body bg-light border mt-2 d-none">
+          <div class="row g-2 align-items-end">
+            <div class="col-md-5">
+              <label class="form-label small mb-1">Nome do equipamento</label>
+              <input type="text" id="quick-eq-nome" class="form-control form-control-sm" placeholder="Ex: Câmara de Vacina / Autoclave">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label small mb-1">Categoria</label>
+              <select id="quick-eq-categoria" class="form-select form-select-sm">
+                <option value="">Padrão / Geral</option>
+                {% for cat in categorias_equipamento %}
+                <option value="{{ cat.pk }}">{{ cat.nome }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small mb-1">Série</label>
+              <input type="text" id="quick-eq-serie" class="form-control form-control-sm" placeholder="Série">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label small mb-1">Patrimônio</label>
+              <input type="text" id="quick-eq-patrimonio" class="form-control form-control-sm" placeholder="Patrim.">
+            </div>
+            <div class="col-12 d-flex flex-wrap align-items-center justify-content-between gap-2 pt-1">
+              <div class="form-check mb-0">
+                <input class="form-check-input" type="checkbox" id="quick-eq-vincular" checked>
+                <label class="form-check-label small" for="quick-eq-vincular">Vincular à unidade selecionada (opcional)</label>
+              </div>
+              <div class="d-flex align-items-center gap-2">
+                <span id="equipamento-rapido-feedback" class="small text-secondary"></span>
+                <button type="button" id="btn-salvar-equipamento-rapido" data-url="{% url 'ordens:equipamento_rapido' %}" class="btn btn-primary btn-sm">
+                  Salvar e selecionar
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        {% endif %}
+        {% endif %}
+        {% if field.help_text %}<small class="form-text text-muted">{{ field.help_text }}</small>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+
+    {% with extra=form.advanced_bound_fields %}
+    {% if extra %}
+    <details class="mt-4 border rounded p-3 bg-light" {% if ordem %}open{% endif %}>
+      <summary class="fw-semibold cursor-pointer">Campos técnicos, peças, checklist e cobrança (opcional na abertura)</summary>
+      <div class="row g-3 mt-1">
+        {% for field in extra %}
+        <div class="{% if field.field.widget.input_type == 'textarea' or field.name in 'diagnostico servico_executado pecas observacoes materiais' %}col-md-6{% else %}col-md-4{% endif %}">
+          <label class="form-label small fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+          {{ field }}
+          {{ field.errors }}
+          {% if field.help_text %}<small class="form-text text-muted">{{ field.help_text }}</small>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+    </details>
+    {% endif %}
+    {% endwith %}
+
+    {% else %}
+    <div class="row g-3">
+      {% for field in form %}{% if not field.is_hidden %}
+      <div class="col-md-6">
+        <label class="form-label fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+        {{ field }}
+        {{ field.errors }}
+      </div>
+      {% endif %}{% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="d-flex gap-2 mt-4">
+      <button class="btn btn-primary px-4">Salvar Ordem de Serviço</button>
+      <a class="btn btn-outline-secondary" href="{% if ordem %}{% url 'ordens:detalhe' ordem.pk %}{% else %}{% url 'ordens:lista' %}{% endif %}">Cancelar</a>
+    </div>
+  </form>
+</main>
+{% if opcoes_os_json %}{{ opcoes_os_json|json_script:"os-form-opcoes" }}{% endif %}
+<script src="{% static 'js/ordens_form.js' %}"></script>
+{% endblock %}

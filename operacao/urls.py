@@ -22,6 +22,7 @@ from . import contract_workday_views
 from . import maquinetas
 from . import pricing_views
 from . import licita_views
+from . import contract_governance_views
 app_name = 'operacao'
 urlpatterns = [
     path('integracoes/migracao/',migration_views.home,name='migration_home'),
@@ -160,6 +161,15 @@ urlpatterns = [
     path('portal/orcamentos/<int:pk>/<str:action>/', portal.aprovar, name='portal_aprovar'),
     path('portal/documentos/<int:pk>/arquivo/', portal.documento_arquivo, name='portal_documento'),
     path('portal/relatorio/', portal.relatorio, name='portal_relatorio'),
+    path('contrato-portal/', contract_governance_views.contrato_portal, name='contrato_portal'),
+    path('contrato-portal/dashboard/', contract_governance_views.contrato_dashboard, name='contrato_dashboard'),
+    path('contrato-portal/dashboard/exportar-csv/', contract_governance_views.contrato_dashboard, {'exportar_csv': True}, name='contrato_dashboard_csv'),
+    path('contrato-portal/chamados/novo/', contract_governance_views.contrato_chamado_novo, name='contrato_chamado_novo'),
+    path('contrato-portal/chamados/<int:pk>/', contract_governance_views.contrato_chamado_detalhe, name='contrato_chamado_detalhe'),
+    path('contrato-portal/equipamentos/', contract_governance_views.contrato_equipamentos, name='contrato_equipamentos'),
+    path('contrato-portal/ordens/<int:pk>/pdf/<int:assinatura_id>/', contract_governance_views.contrato_os_pdf, name='contrato_os_pdf'),
+    path('contrato-portal/ordens/<int:pk>/foto/<int:foto_id>/', contract_governance_views.contrato_os_foto, name='contrato_os_foto'),
+    path('contrato-portal/acessos/', contract_governance_views.contrato_acessos, name='contrato_acessos'),
     path('compras/sugestoes/', views.sugestoes, name='sugestoes'),
     path('documentos/<int:pk>/arquivo/', views.documento_arquivo, name='documento_arquivo'),
     path('preventivas/ocorrencias/<int:pk>/gerar-os/', views.preventiva_gerar, name='preventiva_gerar'),

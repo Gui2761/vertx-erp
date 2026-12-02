@@ -1,0 +1,98 @@
+{% extends 'base.html' %}
+{% block title %}Acessos por Contrato e Unidade · VERTYX{% endblock %}
+{% block content %}
+<main class="container-fluid py-3">
+  <div class="d-flex align-items-center justify-content-between mb-3">
+    <div>
+      <h1 class="h3 mb-0">Controle de Acessos por Contrato e Unidade</h1>
+      <p class="small text-secondary mb-0">Vincule múltiplos usuários e UBS/Hospitais a cada contrato ou revogue imediatamente quando houver substituição de servidor.</p>
+    </div>
+    <a class="btn btn-outline-secondary btn-sm" href="{% url 'operacao:contrato_portal' %}">Voltar ao Portal</a>
+  </div>
+
+  <form method="post" class="card card-body mb-4 shadow-sm">
+    {% csrf_token %}
+    <input type="hidden" name="acao" value="conceder">
+    <h2 class="h6 mb-2">Conceder / Atualizar Acesso</h2>
+    <div class="row g-2 align-items-end">
+      <div class="col-md-3">
+        <label class="form-label small mb-1">Usuário</label>
+        <select name="usuario_id" class="form-select form-select-sm" required>
+          {% for m in membros %}<option value="{{ m.user_id }}">{{ m.user.username }} ({{ m.get_role_display }})</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small mb-1">Contrato</label>
+        <select name="contrato_id" class="form-select form-select-sm" required>
+          {% for c in contratos %}<option value="{{ c.pk }}">{{ c.numero }} · {{ c.cliente }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">Papel Contratual</label>
+        <select name="papel" class="form-select form-select-sm" required>
+          {% for val, label in papeis %}<option value="{{ val }}">{{ label }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">Unidades Específicas</label>
+        <select name="unidades_ids" class="form-select form-select-sm" multiple size="2">
+          {% for u in unidades %}<option value="{{ u.pk }}">{{ u.nome }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <div class="form-check mb-1">
+          <input class="form-check-input" type="checkbox" name="todas_unidades" value="1" id="chkAllU">
+          <label class="form-check-label small" for="chkAllU">Todas do contrato</label>
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm w-100">Vincular Usuário</button>
+      </div>
+    </div>
+  </form>
+
+  <div class="card shadow-sm">
+    <div class="table-responsive">
+      <table class="table table-hover table-sm align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th>Usuário</th>
+            <th>Contrato</th>
+            <th>Papel</th>
+            <th>Unidades</th>
+            <th>Situação</th>
+            <th class="text-end">Ação</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for v in vinculos %}
+          <tr>
+            <td><strong>{{ v.usuario.username }}</strong></td>
+            <td>{{ v.contrato.numero }}</td>
+            <td>{{ v.get_papel_display }}</td>
+            <td class="small">
+              {% if v.todas_unidades %}Todas do contrato{% else %}{% for u in v.unidades.all %}{{ u.nome }}{% if not forloop.last %}, {% endif %}{% empty %}Nenhuma{% endfor %}{% endif %}
+            </td>
+            <td>
+              {% if v.ativo %}<span class="badge text-bg-success">Ativo</span>
+              {% else %}<span class="badge text-bg-danger">Revogado em {{ v.revogado_em|date:"d/m/Y H:i" }}</span>{% endif %}
+            </td>
+            <td class="text-end">
+              {% if v.ativo %}
+              <form method="post" class="d-inline">
+                {% csrf_token %}
+                <input type="hidden" name="acao" value="revogar">
+                <input type="hidden" name="vinculo_id" value="{{ v.pk }}">
+                <input type="hidden" name="motivo" value="Substituição / revogação administrativa">
+                <button type="submit" class="btn btn-outline-danger btn-sm">Revogar Imediatamente</button>
+              </form>
+              {% else %}<span class="small text-secondary">{{ v.motivo_revogacao }}</span>{% endif %}
+            </td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="6" class="text-center text-secondary py-4">Nenhum vínculo usuário x contrato cadastrado.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</main>
+{% endblock %}

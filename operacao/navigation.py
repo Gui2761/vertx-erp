@@ -104,6 +104,33 @@ def _menu_uncached(request):
         if module_enabled('financeiro'):
             nav.append({'title': 'Financeiro', 'links': fin_links})
         return {'can_operational_panel': False, 'executive_navigation': nav, 'administrative_navigation': True}
+    if membership and membership.role in ('SECRETARIO_SAUDE', 'SUPERVISOR_CONTRATO', 'DIRETOR_HOSPITAL', 'GERENTE_UBS') and not (match and match.app_name == 'platform_core'):
+        c_links = [{'label': 'Painel do Contrato & Chamados', 'url': '/contrato-portal/', 'icon': 'clipboard2-pulse'}]
+        if membership.role in ('SECRETARIO_SAUDE', 'SUPERVISOR_CONTRATO'):
+            c_links.insert(0, {'label': 'Dashboard Gerencial SLA', 'url': '/contrato-portal/dashboard/', 'icon': 'chart'})
+        if membership.role in ('DIRETOR_HOSPITAL', 'GERENTE_UBS', 'SUPERVISOR_CONTRATO'):
+            c_links.append({'label': 'Abrir Chamado', 'url': '/contrato-portal/chamados/novo/', 'icon': 'telephone'})
+        c_links.append({'label': 'Equipamentos das Unidades', 'url': '/contrato-portal/equipamentos/', 'icon': 'heart-pulse'})
+        if membership.role == 'SUPERVISOR_CONTRATO':
+            c_links.append({'label': 'Acessos ao Contrato', 'url': '/contrato-portal/acessos/', 'icon': 'person-check'})
+        c_links.append({'label': 'Notificações', 'url': '/notificacoes/', 'icon': 'bell'})
+        return {'can_operational_panel': False, 'executive_navigation': [{'title': 'PORTAL CONTRATUAL', 'links': c_links}]}
+    if membership and membership.role == 'GERENTE_ASSISTENCIA' and not (match and match.app_name == 'platform_core'):
+        ga_nav = [
+            {'title': 'ASSISTÊNCIA TÉCNICA', 'links': [
+                {'label': 'Painel Geral', 'url': '/assistencia/', 'icon': 'grid'},
+                {'label': 'Ordens de Serviço', 'url': '/ordens/', 'icon': 'clipboard2-pulse'},
+                {'label': 'Chamados & Contratos', 'url': '/contrato-portal/', 'icon': 'telephone'},
+                {'label': 'Dashboard SLA Contratos', 'url': '/contrato-portal/dashboard/', 'icon': 'chart'},
+                {'label': 'Planejamento', 'url': '/planejamento/', 'icon': 'calendar3'},
+                {'label': 'Preventivas', 'url': '/preventivas/', 'icon': 'calendar-check'},
+                {'label': 'Equipamentos', 'url': '/equipamentos/', 'icon': 'heart-pulse'},
+                {'label': 'Produtos & Peças', 'url': '/estoque/', 'icon': 'box-seam'},
+                {'label': 'Acessos ao Contrato', 'url': '/contrato-portal/acessos/', 'icon': 'person-check'},
+                {'label': 'Notificações', 'url': '/notificacoes/', 'icon': 'bell'},
+            ]}
+        ]
+        return {'can_operational_panel': panel_access, 'executive_navigation': ga_nav}
     if not membership or membership.role not in ['ADMIN','GESTOR']:
         return {'can_operational_panel':panel_access}
     groups=[

@@ -507,7 +507,7 @@ def pesquisa(request):
     from equipamentos.models import Equipamento
     from ordens.services import visiveis
     from gestao.permissions import allowed
-    require_erp(request.user, roles=['ADMIN', 'GESTOR', 'TECNICO', 'ESTOQUE', 'FINANCEIRO', 'CONTABILIDADE', 'PLANEJADOR', 'ATENDIMENTO','PDV','VENDEDOR','COMPRAS'])
+    require_erp(request.user, roles=['ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'TECNICO', 'ESTOQUE', 'FINANCEIRO', 'CONTABILIDADE', 'PLANEJADOR', 'ATENDIMENTO','PDV','VENDEDOR','COMPRAS'])
     text = request.GET.get('q', '').strip()[:100]
     sections = []
     if len(text) >= 2:
@@ -520,7 +520,7 @@ def pesquisa(request):
         commercial_role = effective_role(request.user) in ['PDV', 'VENDEDOR', 'COMPRAS']
         if commercial_role:
             sources = sources[:1]
-        if effective_role(request.user) in ['ADMIN', 'GESTOR', 'TECNICO']:
+        if effective_role(request.user) in ['ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'TECNICO']:
             calls = queryset(request.user, 'chamado').filter(Q(titulo__icontains=text) | Q(descricao__icontains=text))
             number = text.upper().removeprefix('CH-')
             if number.isdigit():

@@ -1,0 +1,160 @@
+{% extends 'base.html' %}
+{% block title %}{{ chamado.numero }} · Governança Contratual{% endblock %}
+{% block content %}
+<main class="container-fluid py-3" style="max-width: 1050px;">
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <div>
+      <span class="badge text-bg-info mb-1">{{ chamado.get_status_display }}</span>
+      <h1 class="h3 mb-0">{{ chamado.numero }} · {{ chamado.titulo }}</h1>
+      <p class="small text-secondary mb-0">Contrato {{ chamado.contrato.numero|default:"-" }} · Unidade: {{ chamado.unidade.nome|default:"-" }}</p>
+    </div>
+    <a class="btn btn-outline-secondary btn-sm" href="{% url 'operacao:contrato_portal' %}">Voltar ao Portal</a>
+  </div>
+
+  <div class="row g-3 mb-4">
+    <div class="col-md-8">
+      <div class="card card-body h-100">
+        <h2 class="h5">Detalhes da Solicitação</h2>
+        <p class="mb-2">{{ chamado.descricao }}</p>
+        <div class="row small text-secondary g-2">
+          <div class="col-md-6"><strong>Solicitante:</strong> {{ chamado.solicitante|default:chamado.criado_por }}</div>
+          <div class="col-md-6"><strong>Prioridade / Tipo:</strong> {{ chamado.get_prioridade_display }} · {{ chamado.get_tipo_display }}</div>
+          <div class="col-md-6"><strong>Equipamento:</strong> {{ chamado.equipamento.nome|default:"Sem vínculo prévio com UBS" }}</div>
+          <div class="col-md-6"><strong>OS Vinculada:</strong> {{ chamado.ordem.numero|default:"Aguardando emissão pela Assistência" }}</div>
+        </div>
+        {% if chamado.motivo_decisao %}
+        <div class="alert alert-warning mt-3 mb-0 small"><strong>Observação da Supervisão:</strong> {{ chamado.motivo_decisao }}</div>
+        {% endif %}
+        {% if chamado.aceite_hash %}
+        <div class="alert alert-success mt-3 mb-0 small">
+          <strong>Aceite Eletrônico Confirmado:</strong> {{ chamado.aceite_nome }} ({{ chamado.aceite_cargo }}) em {{ chamado.aceito_em }}<br>
+          <span class="font-monospace">Selo SHA-256: {{ chamado.aceite_hash|truncatechars:36 }}</span>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+    <div class="col-md-4">
+      <div class="card card-body h-100">
+        <h2 class="h5">Controle de SLA</h2>
+        <div class="mb-1"><strong>Prazo limite:</strong> {{ chamado.prazo|default:"Sem prazo SLA" }}</div>
+        <div class="mb-1"><strong>SLA Contratual:</strong> {{ sla.sla_horas|default:"-" }} h</div>
+        <div class="mb-1"><strong>Tempo útil decorrido:</strong> {{ sla.decorrido_horas }} h</div>
+        <div class="mb-2"><strong>Tempo pausado:</strong> {{ sla.pausado_horas }} h</div>
+        <span class="badge {% if sla.status_sla == 'VIOLADO' %}text-bg-danger{% elif sla.status_sla == 'PAUSADO' %}text-bg-secondary{% elif sla.status_sla == 'CUMPRIDO' %}text-bg-success{% else %}text-bg-info{% endif %}">
+          Status SLA: {{ sla.status_sla }}
+        </span>
+      </div>
+    </div>
+  </div>
+
+  {% if can_supervise %}
+  <div class="card card-body border-primary mb-3">
+    <h2 class="h5 text-primary">Análise do Supervisor do Contrato</h2>
+    <form method="post" class="row g-2">
+      {% csrf_token %}
+      <div class="col-12">
+        <textarea name="motivo" class="form-control form-control-sm" rows="2" placeholder="Observação ou motivo (obrigatório ao devolver ou rejeitar)"></textarea>
+      </div>
+      <div class="col-12 d-flex flex-wrap gap-2">
+        <button type="submit" name="acao" value="aprovar" class="btn btn-success btn-sm">Aprovar e Encaminhar para Assistência</button>
+        <button type="submit" name="acao" value="devolver" class="btn btn-warning btn-sm">Devolver para Unidade</button>
+        <button type="submit" name="acao" value="rejeitar" class="btn btn-danger btn-sm">Rejeitar Chamado</button>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+
+  {% if can_resubmit %}
+  <div class="card card-body border-warning mb-3">
+    <h2 class="h5">Complementar e Reenviar à Supervisão</h2>
+    <form method="post" class="d-grid gap-2">
+      {% csrf_token %}
+      <input type="hidden" name="acao" value="reenviar">
+      <input type="text" name="titulo" class="form-control form-control-sm" value="{{ chamado.titulo }}">
+      <textarea name="descricao" class="form-control form-control-sm" rows="2">{{ chamado.descricao }}</textarea>
+      <button type="submit" class="btn btn-primary btn-sm">Reenviar ao Supervisor</button>
+    </form>
+  </div>
+  {% endif %}
+
+  {% if can_dispatch %}
+  <div class="card card-body border-info mb-3">
+    <h2 class="h5 text-info-emphasis">Gerência da Assistência Técnica · Planejar e Designar Técnico</h2>
+    <form method="post" class="row g-2 align-items-end">
+      {% csrf_token %}
+      <input type="hidden" name="acao" value="despachar">
+      <div class="col-md-5">
+        <label class="form-label small mb-1">Técnico Responsável</label>
+        <select name="tecnico_id" class="form-select form-select-sm" required>
+          {% for t in tecnicos_disponiveis %}<option value="{{ t.pk }}">{{ t.nome }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small mb-1">Agendar início (opcional)</label>
+        <input type="datetime-local" name="agendada_para" class="form-control form-control-sm">
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-1">Prioridade</label>
+        <select name="prioridade" class="form-select form-select-sm">
+          <option value="NORMAL">Normal</option>
+          <option value="ALTA">Alta</option>
+          <option value="URGENTE">Urgente</option>
+        </select>
+      </div>
+      <div class="col-md-2">
+        <button type="submit" class="btn btn-info btn-sm w-100 fw-semibold">Gerar OS</button>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+
+  {% if can_accept %}
+  <div class="card card-body border-success mb-3">
+    <h2 class="h5 text-success">Aceite Eletrônico da Unidade (Conclusão do Fluxo)</h2>
+    <form method="post" class="row g-2">
+      {% csrf_token %}
+      <div class="col-md-6"><input type="text" name="nome_responsavel" class="form-control form-control-sm" value="{{ request.user.get_full_name|default:request.user.username }}" placeholder="Nome do responsável pelo aceite"></div>
+      <div class="col-md-6"><input type="text" name="cargo_responsavel" class="form-control form-control-sm" value="{{ role }}" placeholder="Cargo / Função"></div>
+      <div class="col-12"><textarea name="observacao" class="form-control form-control-sm" rows="2" placeholder="Observações do recebimento (obrigatório em caso de contestação)"></textarea></div>
+      <div class="col-12 d-flex gap-2">
+        <button type="submit" name="acao" value="aceitar" class="btn btn-success btn-sm">Confirmar Aceite e Finalizar</button>
+        <button type="submit" name="acao" value="contestar" class="btn btn-outline-danger btn-sm">Devolver para Revisão</button>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+
+  {% if chamado.ordem %}
+  <div class="card card-body mb-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-2">
+      <h2 class="h5 mb-0">Execução Técnica · {{ chamado.ordem.numero }} ({{ chamado.ordem.get_status_display }})</h2>
+      {% if is_contractor %}<a class="btn btn-outline-secondary btn-sm" href="{% url 'ordens:detalhe' chamado.ordem_id %}">Abrir OS Completa</a>{% endif %}
+    </div>
+    <p class="small mb-1"><strong>Diagnóstico:</strong> {{ chamado.ordem.diagnostico|default:"-" }}</p>
+    <p class="small mb-1"><strong>Serviço Executado:</strong> {{ chamado.ordem.servico_executado|default:"-" }}</p>
+    <p class="small mb-2"><strong>Condição Final:</strong> {{ chamado.ordem.get_condicao_final_display|default:"-" }} · <strong>Materiais:</strong> {{ chamado.ordem.materiais|default:chamado.ordem.pecas|default:"-" }}</p>
+    {% if assinaturas %}
+    <div class="d-flex flex-wrap gap-2">
+      {% for ass in assinaturas %}
+      <a class="btn btn-primary btn-sm" href="{% url 'operacao:contrato_os_pdf' chamado.ordem_id ass.pk %}" target="_blank">Baixar Relatório PDF (v{{ ass.ciclo }})</a>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <div class="card card-body">
+    <h2 class="h5">Histórico Imutável do Fluxo</h2>
+    <ul class="list-group list-group-flush">
+      {% for ev in eventos %}
+      <li class="list-group-item px-0 small">
+        <strong>{{ ev.criado_em|date:"d/m/Y H:i" }}</strong> · <span class="badge text-bg-light text-dark">{{ ev.acao }}</span> · Por: {{ ev.usuario }} ({{ ev.papel }})
+        {% if ev.observacao %}<div class="text-secondary mt-1">{{ ev.observacao }}</div>{% endif %}
+      </li>
+      {% empty %}
+      <li class="list-group-item px-0 small text-secondary">Sem eventos registrados.</li>
+      {% endfor %}
+    </ul>
+  </div>
+</main>
+{% endblock %}

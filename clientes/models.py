@@ -76,6 +76,19 @@ class Unidade(TenantOwned):
 
     cliente = models.ForeignKey(Cliente, on_delete=models.CASCADE, related_name="unidades")
     nome = models.CharField(max_length=150, help_text="Ex.: Matriz, Filial Centro, Bloco Cirúrgico")
+    tipo = models.CharField(
+        'Tipo de unidade',
+        max_length=20,
+        choices=[
+            ('UBS', 'UBS / Posto de Saúde'),
+            ('HOSPITAL', 'Hospital'),
+            ('CLINICA', 'Clínica / Ambulatório'),
+            ('UPA', 'UPA / Pronto Atendimento'),
+            ('OUTRA', 'Outra unidade'),
+        ],
+        default='OUTRA',
+        blank=True,
+    )
     setor = models.CharField(max_length=100, blank=True)
     endereco = models.CharField(max_length=255, blank=True)
     numero = models.CharField(max_length=20, blank=True)

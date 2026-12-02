@@ -1,14 +1,19 @@
 from platform_core.access import has_erp_access, effective_role, require_erp
 
 ROLES = {
-    'estoque': ('ADMIN', 'GESTOR', 'ESTOQUE', 'TECNICO'),
-    'estoque_escrever': ('ADMIN', 'GESTOR', 'ESTOQUE'),
+    'estoque': ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'ESTOQUE', 'TECNICO'),
+    'estoque_escrever': ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'ESTOQUE'),
     'orcamentos': ('ADMIN', 'GESTOR'),
-    'contratos': ('ADMIN', 'GESTOR'),
-    'planejamento': ('ADMIN', 'GESTOR', 'TECNICO', 'PLANEJADOR', 'ATENDIMENTO'),
+    'contratos': ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA'),
+    'planejamento': ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'TECNICO', 'PLANEJADOR', 'ATENDIMENTO'),
     'financeiro': ('ADMIN', 'GESTOR', 'FINANCEIRO', 'CONTABILIDADE'),
     'financeiro_escrever': ('ADMIN', 'GESTOR', 'FINANCEIRO'),
-    'relatorios': ('ADMIN', 'GESTOR', 'TECNICO', 'ESTOQUE', 'FINANCEIRO', 'CONTABILIDADE'),
+    'relatorios': ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'TECNICO', 'ESTOQUE', 'FINANCEIRO', 'CONTABILIDADE'),
+    'contrato_portal': ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'SECRETARIO_SAUDE', 'SUPERVISOR_CONTRATO', 'DIRETOR_HOSPITAL', 'GERENTE_UBS'),
+    'contrato_dashboard': ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'SECRETARIO_SAUDE', 'SUPERVISOR_CONTRATO'),
+    'contrato_supervisao': ('ADMIN', 'GESTOR', 'SUPERVISOR_CONTRATO'),
+    'contrato_unidade_solicitar': ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'SUPERVISOR_CONTRATO', 'DIRETOR_HOSPITAL', 'GERENTE_UBS'),
+    'contrato_escopo_gerenciar': ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'SUPERVISOR_CONTRATO'),
 }
 
 

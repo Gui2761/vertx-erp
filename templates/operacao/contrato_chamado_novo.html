@@ -1,0 +1,148 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}Abrir Chamado da Unidade · Portal Contratual{% endblock %}
+{% block content %}
+<main class="container-fluid py-3" style="max-width: 860px;">
+  <div class="d-flex align-items-center justify-content-between mb-3">
+    <div>
+      <h1 class="h3 mb-0">Abrir Solicitação / Chamado Técnico</h1>
+      <p class="small text-secondary mb-0">Abertura simplificada pela unidade de saúde. O vínculo do equipamento com a UBS é opcional e pode ser regularizado depois.</p>
+    </div>
+    <a class="btn btn-outline-secondary btn-sm" href="{% url 'operacao:contrato_portal' %}">Voltar</a>
+  </div>
+
+  <form method="post" id="ctr-chamado-form" class="card card-body shadow-sm">
+    {% csrf_token %}
+    <div class="row g-3">
+      <div class="col-md-6">
+        <label class="form-label fw-semibold">Contrato <span class="text-danger">*</span></label>
+        <select name="contrato_id" id="ctr_contrato" class="form-select" required>
+          {% for c in contratos %}
+          <option value="{{ c.pk }}" data-cliente="{{ c.cliente_id }}">{{ c.numero }} · {{ c.cliente }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-md-6">
+        <label class="form-label fw-semibold">Unidade (Hospital / UBS / Clínica) <span class="text-danger">*</span></label>
+        <select name="unidade_id" id="ctr_unidade" class="form-select" required>
+          {% for u in unidades %}
+          <option value="{{ u.pk }}">{{ u.nome }} ({{ u.get_tipo_display }})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-12">
+        <label class="form-label fw-semibold">Equipamento (opcional · exibe vinculados à unidade)</label>
+        <select name="equipamento_id" id="ctr_equipamento" class="form-select">
+          <option value="">Abrir sem equipamento pré-vinculado (regularizar depois)</option>
+        </select>
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2">
+          <div class="form-check form-switch mb-0">
+            <input class="form-check-input" type="checkbox" id="ctr_sem_vinculo">
+            <label class="form-check-label small" for="ctr_sem_vinculo">Exibir equipamentos ainda não vinculados a nenhuma unidade</label>
+          </div>
+          <button type="button" id="ctr_btn_quick_eq" class="btn btn-outline-primary btn-sm py-0 px-2">+ Cadastro rápido de equipamento</button>
+        </div>
+        <div id="ctr_quick_eq_box" class="card card-body bg-light border mt-2 d-none">
+          <div class="row g-2 align-items-end">
+            <div class="col-md-4"><input type="text" id="ctr_q_nome" class="form-control form-control-sm" placeholder="Nome do equipamento"></div>
+            <div class="col-md-3">
+              <select id="ctr_q_cat" class="form-select form-select-sm">
+                <option value="">Categoria Geral</option>
+                {% for cat in categorias %}<option value="{{ cat.pk }}">{{ cat.nome }}</option>{% endfor %}
+              </select>
+            </div>
+            <div class="col-md-2"><input type="text" id="ctr_q_serie" class="form-control form-control-sm" placeholder="Série"></div>
+            <div class="col-md-3 text-end">
+              <button type="button" id="ctr_q_salvar" data-url="{% url 'ordens:equipamento_rapido' %}" class="btn btn-primary btn-sm w-100">Salvar rápido</button>
+            </div>
+            <div class="col-12 small text-secondary" id="ctr_q_msg"></div>
+          </div>
+        </div>
+      </div>
+      <div class="col-md-6">
+        <label class="form-label fw-semibold">Tipo de Atendimento</label>
+        <select name="tipo" class="form-select">
+          <option value="CORRETIVA">Corretiva</option>
+          <option value="PREVENTIVA">Preventiva</option>
+          <option value="CALIBRACAO">Calibração</option>
+          <option value="INSTALACAO">Instalação</option>
+          <option value="INSPECAO">Inspeção</option>
+        </select>
+      </div>
+      <div class="col-md-6">
+        <label class="form-label fw-semibold">Prioridade</label>
+        <select name="prioridade" class="form-select">
+          <option value="NORMAL">Normal</option>
+          <option value="ALTA">Alta</option>
+          <option value="URGENTE">Urgente</option>
+          <option value="BAIXA">Baixa</option>
+        </select>
+      </div>
+      <div class="col-12">
+        <label class="form-label fw-semibold">Título / Assunto <span class="text-danger">*</span></label>
+        <input type="text" name="titulo" class="form-control" required placeholder="Ex: Câmara de vacina fora da faixa de temperatura">
+      </div>
+      <div class="col-12">
+        <label class="form-label fw-semibold">Descrição do problema <span class="text-danger">*</span></label>
+        <textarea name="descricao" class="form-control" rows="3" required placeholder="Descreva o ocorrido e setor da unidade..."></textarea>
+      </div>
+    </div>
+    <div class="mt-4 d-flex gap-2">
+      <button type="submit" class="btn btn-primary px-4">Enviar Solicitação</button>
+      <a class="btn btn-outline-secondary" href="{% url 'operacao:contrato_portal' %}">Cancelar</a>
+    </div>
+  </form>
+</main>
+{{ opcoes_json|json_script:"ctr-opcoes" }}
+<script>
+(() => {
+  const data = JSON.parse(document.querySelector('#ctr-opcoes').textContent);
+  const cSel = document.querySelector('#ctr_contrato');
+  const uSel = document.querySelector('#ctr_unidade');
+  const eSel = document.querySelector('#ctr_equipamento');
+  const chkUnlinked = document.querySelector('#ctr_sem_vinculo');
+  function filterEq() {
+    const cid = cSel.options[cSel.selectedIndex]?.dataset?.cliente || '';
+    const uid = uSel.value || '';
+    const showFree = chkUnlinked.checked;
+    const prev = eSel.value;
+    eSel.replaceChildren(new Option('Abrir sem equipamento pré-vinculado (regularizar depois)', ''));
+    data.equipamentos
+      .filter((e) => (!cid || String(e.cliente_id) === String(cid)) && (!uid || String(e.unidade_id || '') === String(uid) || (showFree && !e.unidade_id)))
+      .forEach((e) => eSel.add(new Option(e.unidade_id ? e.nome : `${e.nome} (Sem vínculo com UBS)`, String(e.id))));
+    if ([...eSel.options].some((o) => o.value === prev)) eSel.value = prev;
+  }
+  cSel.addEventListener('change', filterEq);
+  uSel.addEventListener('change', filterEq);
+  chkUnlinked.addEventListener('change', filterEq);
+  document.querySelector('#ctr_btn_quick_eq').addEventListener('click', () => {
+    document.querySelector('#ctr_quick_eq_box').classList.toggle('d-none');
+  });
+  document.querySelector('#ctr_q_salvar').addEventListener('click', async () => {
+    const btn = document.querySelector('#ctr_q_salvar');
+    const cid = cSel.options[cSel.selectedIndex]?.dataset?.cliente || '';
+    const nome = document.querySelector('#ctr_q_nome').value.trim();
+    const msg = document.querySelector('#ctr_q_msg');
+    if (!cid || !nome) { msg.textContent = 'Informe o nome do equipamento.'; return; }
+    const csrf = document.querySelector('#ctr-chamado-form input[name="csrfmiddlewaretoken"]').value;
+    const resp = await fetch(btn.dataset.url, {
+      method: 'POST',
+      headers: {'X-CSRFToken': csrf, 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'},
+      body: new URLSearchParams({
+        cliente_id: cid, unidade_id: uSel.value || '', nome,
+        categoria_id: document.querySelector('#ctr_q_cat').value || '',
+        numero_serie: document.querySelector('#ctr_q_serie').value || '',
+        vincular_unidade: uSel.value ? '1' : '0',
+      }).toString(),
+    });
+    const out = await resp.json();
+    if (!resp.ok) { msg.textContent = out.erro || 'Erro ao cadastrar.'; return; }
+    data.equipamentos.push(out.equipamento);
+    filterEq();
+    eSel.value = String(out.equipamento.id);
+    msg.textContent = 'Equipamento adicionado!';
+  });
+  filterEq();
+})();
+</script>
+{% endblock %}

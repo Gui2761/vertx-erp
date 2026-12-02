@@ -256,7 +256,7 @@ class UsuarioUpdateView(LoginRequiredMixin, PerfilRequeridoMixin, generic.FormVi
 
 
 class TecnicoListView(LoginRequiredMixin, PerfilRequeridoMixin, generic.ListView):
-    perfis_permitidos = ("ADMIN", "GESTOR")
+    perfis_permitidos = ("ADMIN", "GESTOR", "GERENTE_ASSISTENCIA")
     model = Tecnico
     template_name = "contas/tecnico_list.html"
     context_object_name = "tecnicos"
@@ -271,7 +271,7 @@ class TecnicoListView(LoginRequiredMixin, PerfilRequeridoMixin, generic.ListView
 
 
 class TecnicoCreateView(LoginRequiredMixin, PerfilRequeridoMixin, generic.CreateView):
-    perfis_permitidos = ("ADMIN", "GESTOR")
+    perfis_permitidos = ("ADMIN", "GESTOR", "GERENTE_ASSISTENCIA")
     model = Tecnico
     form_class = TecnicoForm
     template_name = "contas/tecnico_form.html"
@@ -292,7 +292,7 @@ class TecnicoCreateView(LoginRequiredMixin, PerfilRequeridoMixin, generic.Create
 
 
 class TecnicoUpdateView(LoginRequiredMixin, PerfilRequeridoMixin, generic.UpdateView):
-    perfis_permitidos = ("ADMIN", "GESTOR")
+    perfis_permitidos = ("ADMIN", "GESTOR", "GERENTE_ASSISTENCIA")
     model = Tecnico
     form_class = TecnicoForm
     template_name = "contas/tecnico_form.html"

@@ -130,7 +130,7 @@ def order_event(row, conflict=None):
     day = timezone.localdate(reference) if reference else None
     return {'id': row.pk, 'kind': 'OS', 'numero': row.numero, 'title': f'{row.numero} · {row.cliente}',
             'cliente': str(row.cliente), 'cliente_id': row.cliente_id, 'unidade': str(row.unidade or 'Sem unidade'), 'unidade_id': row.unidade_id,
-            'equipamento': row.equipamento.nome, 'equipamento_id': row.equipamento_id,
+            'equipamento': row.equipamento.nome if row.equipamento_id else 'Atendimento sem equipamento', 'equipamento_id': row.equipamento_id,
             'tecnico': row.tecnico.nome if row.tecnico_id else 'Não atribuído', 'tecnico_id': row.tecnico_id,
             'tecnico_ids': ([row.tecnico_id] if row.tecnico_id else []) + [tech.pk for tech in row.auxiliares.all()],
             'tipo': row.get_tipo_atendimento_display(), 'tipo_code': row.tipo_atendimento,
@@ -163,7 +163,7 @@ def preventive_events(user, television=False):
             url = reverse('operacao:plano_detalhe', args=[plan.pk]) if plan else reverse('gestao:planejamento')
             items.append({'id': row.pk, 'kind': kind, 'numero': f'PREV-{row.pk}' if plan else f'VISITA-{row.pk}', 'title': plan.nome if plan else contract.numero,
                           'cliente': str(customer), 'cliente_id': customer.pk, 'unidade': str(row.equipamento.unidade or 'Sem unidade'), 'unidade_id': row.equipamento.unidade_id,
-                          'equipamento': row.equipamento.nome, 'equipamento_id': row.equipamento_id, 'tecnico': tech.nome if tech else 'Não atribuído', 'tecnico_id': tech.pk if tech else None,
+                          'equipamento': row.equipamento.nome if row.equipamento_id else 'Atendimento sem equipamento', 'equipamento_id': row.equipamento_id, 'tecnico': tech.nome if tech else 'Não atribuído', 'tecnico_id': tech.pk if tech else None,
                           'tecnico_ids': ([tech.pk] if tech else []) + ([aux.pk for aux in plan.equipe.all() if aux.ativo] if plan else []),
                           'tipo': 'Preventiva' if plan else 'Visita contratual', 'tipo_code': plan.tipo_manutencao or 'PREVENTIVA' if plan else 'PREVENTIVA', 'prioridade': 'Normal', 'prioridade_code': 'NORMAL',
                           'status': 'Preventiva pendente', 'status_code': 'PREVENTIVA', 'source': 'Plano preventivo' if plan else 'Visita contratual',

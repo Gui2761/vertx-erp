@@ -193,9 +193,39 @@ class Chamado(Validado):
     agendada_ate = models.DateTimeField(null=True, blank=True)
     prazo = models.DateTimeField(null=True, blank=True)
     sla_horas = models.PositiveIntegerField(null=True, blank=True, editable=False)
+    equipamento_vinculo_pendente = models.BooleanField(default=False)
+    sla_pausado_em = models.DateTimeField(null=True, blank=True, editable=False)
+    sla_pausado_segundos = models.PositiveIntegerField(default=0, editable=False)
+    supervisor_responsavel = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='chamados_supervisionados')
+    analisado_em = models.DateTimeField(null=True, blank=True)
+    motivo_decisao = models.TextField(blank=True)
+    aceito_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='chamados_aceitos_unidade')
+    aceito_em = models.DateTimeField(null=True, blank=True)
+    aceite_nome = models.CharField(max_length=150, blank=True)
+    aceite_cargo = models.CharField(max_length=100, blank=True)
+    aceite_observacao = models.TextField(blank=True)
+    aceite_hash = models.CharField(max_length=64, blank=True)
     observacoes_internas = models.TextField(blank=True)
     request_id = models.UUIDField(null=True, blank=True, editable=False)
-    status = models.CharField(max_length=20, choices=[('ABERTO', 'Aberto'), ('TRIAGEM', 'Triagem'), ('AG_AGENDAMENTO', 'Aguardando agendamento'), ('AGENDADO', 'Agendado'), ('CONVERTIDO', 'Convertido em OS'), ('EM_ATENDIMENTO', 'Em atendimento'), ('AG_PECA', 'Aguardando peça'), ('AG_APROVACAO', 'Aguardando aprovação'), ('AG_CLIENTE', 'Aguardando cliente'), ('CONCLUIDO', 'Concluído'), ('CANCELADO', 'Cancelado')], default='ABERTO', editable=False)
+    status = models.CharField(max_length=30, choices=[
+        ('ABERTO', 'Aberto'),
+        ('EM_ANALISE_SUPERVISOR', 'Em análise do Supervisor do Contrato'),
+        ('DEVOLVIDO_UNIDADE', 'Devolvido à Unidade'),
+        ('REJEITADO_CONTRATO', 'Rejeitado pelo Supervisor'),
+        ('APROVADO_CONTRATO', 'Aprovado para Assistência Técnica'),
+        ('TRIAGEM', 'Triagem'),
+        ('AG_AGENDAMENTO', 'Aguardando agendamento'),
+        ('AGENDADO', 'Agendado'),
+        ('CONVERTIDO', 'Convertido em OS'),
+        ('EM_ATENDIMENTO', 'Em atendimento'),
+        ('AG_PECA', 'Aguardando peça'),
+        ('AG_APROVACAO', 'Aguardando aprovação'),
+        ('AG_CLIENTE', 'Aguardando cliente'),
+        ('AG_ACEITE_UNIDADE', 'Aguardando aceite da unidade'),
+        ('ACEITO_FINALIZADO', 'Aceito e finalizado'),
+        ('CONCLUIDO', 'Concluído'),
+        ('CANCELADO', 'Cancelado'),
+    ], default='ABERTO', editable=False)
     ordem = models.OneToOneField('ordens.OrdemServico', on_delete=models.PROTECT, null=True, blank=True, editable=False)
     criado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, editable=False)
     criado_em = models.DateTimeField(auto_now_add=True)
@@ -801,4 +831,8 @@ from .licita_models import (  # noqa: E402,F401
     OportunidadeLicitacao,
     AnaliseEditalRequisito,
     HistoricoLicitacaoEvento,
+)
+from .contract_governance_models import (  # noqa: E402,F401
+    VinculoUsuarioContrato,
+    EventoFluxoContratual,
 )

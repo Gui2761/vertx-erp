@@ -8,11 +8,16 @@ from platform_core.access import effective_role
 class Perfil(models.TextChoices):
     ADMINISTRADOR = "ADMIN", "Administrador"
     GESTOR = "GESTOR", "Gestor"
+    GERENTE_ASSISTENCIA = "GERENTE_ASSISTENCIA", "Gerente da Assistência Técnica"
     TECNICO = "TECNICO", "Técnico"
     ESTOQUISTA = "ESTOQUE", "Estoquista"
     FINANCEIRO = "FINANCEIRO", "Financeiro"
     CONTABILIDADE = "CONTABILIDADE", "Contabilidade"
     CLIENTE = "CLIENTE", "Cliente do portal"
+    SECRETARIO_SAUDE = "SECRETARIO_SAUDE", "Secretário de Saúde"
+    SUPERVISOR_CONTRATO = "SUPERVISOR_CONTRATO", "Supervisor do Contrato"
+    DIRETOR_HOSPITAL = "DIRETOR_HOSPITAL", "Diretor do Hospital"
+    GERENTE_UBS = "GERENTE_UBS", "Gerente da UBS"
     PLANEJADOR = "PLANEJADOR", "Planejador"
     ATENDIMENTO = "ATENDIMENTO", "Atendimento"
     PAINEL = "PAINEL", "Somente painel operacional"
@@ -34,7 +39,7 @@ class Usuario(AbstractUser):
     """
 
     perfil = models.CharField(
-        max_length=20,
+        max_length=25,
         choices=Perfil.choices,
         default=Perfil.TECNICO,
         verbose_name="Perfil de acesso",

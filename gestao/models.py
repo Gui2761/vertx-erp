@@ -284,8 +284,12 @@ def validar_cliente(instance):
     if getattr(instance, 'equipamento_id', None):
         if instance.equipamento.cliente_id != instance.cliente_id:
             raise ValidationError({'equipamento': 'O equipamento deve pertencer ao cliente.'})
-        if instance.equipamento.unidade_id != instance.unidade_id:
-            raise ValidationError({'unidade': 'Use a unidade do equipamento.'})
+        if (
+            getattr(instance, 'unidade_id', None)
+            and instance.equipamento.unidade_id
+            and instance.equipamento.unidade_id != instance.unidade_id
+        ):
+            raise ValidationError({'unidade': 'Este equipamento pertence a outra unidade; use a unidade dele ou desvincule-o primeiro.'})
 
 
 class ItemOrcamento(Validado):
@@ -385,7 +389,7 @@ class ContratoEquipamento(Validado):
         if self.equipamento.cliente_id != self.contrato.cliente_id:
             raise ValidationError('Equipamento deve pertencer ao cliente do contrato.')
         units = list(self.contrato.unidades.values_list('pk', flat=True))
-        if units and self.equipamento.unidade_id not in units:
+        if units and self.equipamento.unidade_id and self.equipamento.unidade_id not in units:
             raise ValidationError('Equipamento fora das unidades cobertas pelo contrato.')
 
 

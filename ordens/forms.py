@@ -10,6 +10,10 @@ from platform_core.forms import TenantModelForm
 
 
 class OrdemForm(TenantModelForm):
+    ESSENTIAL_FIELDS = [
+        'cliente', 'unidade', 'contrato', 'equipamento',
+        'tipo_atendimento', 'prioridade', 'tecnico', 'agendada_para', 'defeito',
+    ]
     revisao = forms.IntegerField(widget=forms.HiddenInput, required=False)
 
     class Meta:
@@ -19,16 +23,31 @@ class OrdemForm(TenantModelForm):
 
     def __init__(self, *args, operacional=False, **kwargs):
         super().__init__(*args, **kwargs)
+        self.operacional = operacional
         # Campos aditivos de resultado técnico, independentes do cadastro físico.
         if operacional:
             for name in ['cliente', 'unidade', 'equipamento', 'contrato', 'tecnico', 'auxiliares', 'modelo_checklist', 'tipo_atendimento', 'prioridade', 'agendada_para', 'agendada_ate', 'prazo', 'defeito', 'valor_cobranca', 'vencimento_cobranca']:
                 self.fields.pop(name)
+        if 'equipamento' in self.fields:
+            self.fields['equipamento'].required = False
+            self.fields['equipamento'].label = 'Equipamento (opcional · filtrado por unidade)'
+        if 'unidade' in self.fields:
+            self.fields['unidade'].label = 'Unidade / UBS / Hospital'
+        if 'defeito' in self.fields:
+            self.fields['defeito'].label = 'Orientação / Problema relatado'
         self.fields['revisao'].initial = self.instance.revisao
         for name in ['agendada_para', 'agendada_ate', 'prazo']:
             if name in self.fields:
                 self.fields[name].widget = forms.DateTimeInput(attrs={'type': 'datetime-local'}, format='%Y-%m-%dT%H:%M')
         for field in self.fields.values():
             field.widget.attrs.setdefault('class', 'form-control')
+
+    def essential_bound_fields(self):
+        return [self[name] for name in self.ESSENTIAL_FIELDS if name in self.fields]
+
+    def advanced_bound_fields(self):
+        hidden_or_essential = set(self.ESSENTIAL_FIELDS) | {'revisao'}
+        return [self[name] for name in self.fields if name not in hidden_or_essential]
 
     def _save_m2m(self):
         # Tenant-validated explicit through rows are written by ordens.services.

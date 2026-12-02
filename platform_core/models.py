@@ -123,7 +123,33 @@ class OrganizationMembership(models.Model):
     organization = models.ForeignKey(Organization, on_delete=models.PROTECT, related_name='memberships')
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='memberships')
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.ACTIVE)
-    role = models.CharField(max_length=20, choices=[('ADMIN', 'Administrador da organização'), ('GESTOR', 'Gestor'), ('TECNICO', 'Técnico'), ('PLANEJADOR', 'Planejador'), ('ATENDIMENTO', 'Atendimento'), ('PAINEL', 'Somente painel operacional'), ('ESTOQUE', 'Estoquista'), ('FINANCEIRO', 'Financeiro'), ('CONTABILIDADE', 'Contabilidade'), ('CLIENTE', 'Cliente do portal'), ('PDV', 'Operador de PDV'), ('VENDEDOR', 'Vendedor'), ('COMPRAS', 'Compras'), ('RH', 'Recursos humanos'), ('PAINEL_TV', 'Painel TV somente leitura'), ('SERVIDOR_PUBLICO', 'Servidor público (acesso municipal)')], default='TECNICO')
+    role = models.CharField(
+        max_length=25,
+        choices=[
+            ('ADMIN', 'Administrador da organização'),
+            ('GESTOR', 'Gestor'),
+            ('GERENTE_ASSISTENCIA', 'Gerente da Assistência Técnica'),
+            ('TECNICO', 'Técnico'),
+            ('PLANEJADOR', 'Planejador'),
+            ('ATENDIMENTO', 'Atendimento'),
+            ('PAINEL', 'Somente painel operacional'),
+            ('ESTOQUE', 'Estoquista'),
+            ('FINANCEIRO', 'Financeiro'),
+            ('CONTABILIDADE', 'Contabilidade'),
+            ('CLIENTE', 'Cliente do portal'),
+            ('SECRETARIO_SAUDE', 'Secretário de Saúde (Contratante)'),
+            ('SUPERVISOR_CONTRATO', 'Supervisor do Contrato (Contratante)'),
+            ('DIRETOR_HOSPITAL', 'Diretor do Hospital (Contratante)'),
+            ('GERENTE_UBS', 'Gerente da UBS (Contratante)'),
+            ('PDV', 'Operador de PDV'),
+            ('VENDEDOR', 'Vendedor'),
+            ('COMPRAS', 'Compras'),
+            ('RH', 'Recursos humanos'),
+            ('PAINEL_TV', 'Painel TV somente leitura'),
+            ('SERVIDOR_PUBLICO', 'Servidor público (acesso municipal)'),
+        ],
+        default='TECNICO',
+    )
     joined_at = models.DateTimeField(default=timezone.now)
     left_at = models.DateTimeField(null=True, blank=True)
 

@@ -17,6 +17,14 @@ class ClienteListView(LoginRequiredMixin, generic.ListView):
     context_object_name = "clientes"
     paginate_by = 20
 
+    def dispatch(self, request, *args, **kwargs):
+        from django.core.exceptions import PermissionDenied
+        from operacao.contract_governance import is_contracting_role
+        from platform_core.access import effective_role
+        if is_contracting_role(request.user) or effective_role(request.user) == 'CLIENTE':
+            raise PermissionDenied('Use o Portal Contratual para visualizar suas unidades autorizadas.')
+        return super().dispatch(request, *args, **kwargs)
+
     def get_queryset(self):
         qs = Cliente.objects.all()
         from operacao.technician_access import scoped_records
@@ -36,6 +44,14 @@ class ClienteDetailView(LoginRequiredMixin, generic.DetailView):
     model = Cliente
     template_name = "clientes/cliente_detail.html"
     context_object_name = "cliente"
+
+    def dispatch(self, request, *args, **kwargs):
+        from django.core.exceptions import PermissionDenied
+        from operacao.contract_governance import is_contracting_role
+        from platform_core.access import effective_role
+        if is_contracting_role(request.user) or effective_role(request.user) == 'CLIENTE':
+            raise PermissionDenied('Use o Portal Contratual para visualizar suas unidades autorizadas.')
+        return super().dispatch(request, *args, **kwargs)
 
     def get_queryset(self):
         from operacao.technician_access import scoped_records

@@ -28,6 +28,7 @@ class Status(models.TextChoices):
     DESLOCAMENTO = 'DESLOCAMENTO', 'Em deslocamento'
     AG_APROVACAO = 'AG_APROVACAO', 'Aguardando aprovação'
     AG_CLIENTE = 'AG_CLIENTE', 'Aguardando cliente'
+    AG_ACEITE_UNIDADE = 'AG_ACEITE_UNIDADE', 'Aguardando aceite da unidade'
     APROVADA = 'APROVADA', 'Aprovada'
     FATURADA = 'FATURADA', 'Faturada'
     CANCELADA = 'CANCELADA', 'Cancelada'
@@ -42,7 +43,8 @@ class OrdemServico(OrganizationOwned):
     codigo = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     cliente = models.ForeignKey('clientes.Cliente', on_delete=models.PROTECT)
     unidade = models.ForeignKey('clientes.Unidade', on_delete=models.PROTECT, null=True, blank=True)
-    equipamento = models.ForeignKey('equipamentos.Equipamento', on_delete=models.PROTECT, related_name='ordens')
+    equipamento = models.ForeignKey('equipamentos.Equipamento', on_delete=models.PROTECT, related_name='ordens', null=True, blank=True)
+    equipamento_vinculo_pendente = models.BooleanField('Vínculo equipamento/unidade pendente', default=False)
     tecnico = models.ForeignKey('contas.Tecnico', on_delete=models.PROTECT, related_name='ordens', null=True, blank=True)
     auxiliares = models.ManyToManyField('contas.Tecnico', through='TecnicoAuxiliar', blank=True, related_name='ordens_auxiliares')
     modelo_checklist = models.ForeignKey('operacao.ModeloChecklist', on_delete=models.PROTECT, null=True, blank=True)
@@ -69,7 +71,13 @@ class OrdemServico(OrganizationOwned):
     observacoes = models.TextField('Observações', blank=True)
     valor_cobranca = models.DecimalField('Valor a cobrar (R$)', max_digits=14, decimal_places=2, default=Decimal('0'), blank=True, validators=[MinValueValidator(Decimal('0'))], help_text='0: sem cobrança automática. Conta a receber gerada na finalização.')
     vencimento_cobranca = models.DateField('Vencimento da cobrança', null=True, blank=True)
-    status = models.CharField(max_length=15, choices=Status.choices, default=Status.ABERTA)
+    status = models.CharField(max_length=25, choices=Status.choices, default=Status.ABERTA)
+    contrato_sla_horas = models.PositiveIntegerField('SLA contratual (h)', null=True, blank=True)
+    sla_pausado_em = models.DateTimeField(null=True, blank=True, editable=False)
+    sla_pausado_segundos = models.PositiveIntegerField(default=0, editable=False)
+    aceito_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name='ordens_aceitas_unidade')
+    aceito_em = models.DateTimeField(null=True, blank=True)
+    aceite_observacao = models.TextField('Observação do aceite da unidade', blank=True)
     abertura = models.DateTimeField(auto_now_add=True)
     inicio = models.DateTimeField(null=True, blank=True)
     conclusao = models.DateTimeField(null=True, blank=True)
@@ -99,8 +107,11 @@ class OrdemServico(OrganizationOwned):
         if self.equipamento_id:
             if self.equipamento.cliente_id != self.cliente_id:
                 errors['equipamento'] = 'O equipamento deve pertencer ao cliente.'
-            if self.equipamento.unidade_id != self.unidade_id:
-                errors['unidade'] = 'Selecione a unidade cadastrada no equipamento (ou deixe vazio se ele não tem unidade).'
+            elif (
+                self.equipamento.unidade_id
+                and self.equipamento.unidade_id != self.unidade_id
+            ):
+                errors['unidade'] = 'Este equipamento está vinculado a outra unidade. Selecione a unidade correta.'
         if self.unidade_id and self.unidade.cliente_id != self.cliente_id:
             errors['unidade'] = 'A unidade deve pertencer ao cliente.'
         if errors:
@@ -111,8 +122,14 @@ class OrdemServico(OrganizationOwned):
             original = type(self).objects.get(pk=self.pk)
             if original.checklist and original.modelo_checklist_id != self.modelo_checklist_id:
                 raise ValidationError({'modelo_checklist': 'O modelo copiado para a OS deve ser preservado; alterações pertencem a novas OS.'})
-        if self.contrato_id and (self.contrato.cliente_id != self.cliente_id or not self.contrato.equipamentos.filter(pk=self.equipamento_id).exists()):
-            raise ValidationError({'contrato': 'Equipamento deve estar coberto pelo contrato deste cliente.'})
+        if self.contrato_id:
+            if self.contrato.cliente_id != self.cliente_id:
+                raise ValidationError({'contrato': 'Contrato pertence a outro cliente.'})
+            if self.unidade_id and self.contrato.unidades.exists() and not self.contrato.unidades.filter(pk=self.unidade_id).exists():
+                raise ValidationError({'unidade': 'Unidade não está vinculada ao contrato selecionado.'})
+        self.equipamento_vinculo_pendente = bool(
+            self.unidade_id and (not self.equipamento_id or not self.equipamento.unidade_id)
+        )
         if self.pk and self.lancamentos.filter(tipo='RECEBER').exists():
             old = type(self).objects.get(pk=self.pk)
             if self.cliente_id != old.cliente_id or self.valor_cobranca != old.valor_cobranca:

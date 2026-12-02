@@ -122,8 +122,8 @@ class ContratoForm(Estilizado):
                 self.add_error('unidades', 'Use somente unidades deste cliente.')
             if any(item.cliente_id != customer.pk for item in equipment):
                 self.add_error('equipamentos', 'Use somente equipamentos deste cliente.')
-            if units and any(item.unidade_id not in {unit.pk for unit in units} for item in equipment):
-                self.add_error('equipamentos', 'Equipamento deve estar nas unidades selecionadas.')
+            if units and any(item.unidade_id and item.unidade_id not in {unit.pk for unit in units} for item in equipment):
+                self.add_error('equipamentos', 'Equipamento deve estar sem unidade ou em uma das unidades selecionadas.')
         return data
 
 

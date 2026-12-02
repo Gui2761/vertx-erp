@@ -94,12 +94,61 @@ def sincronizar_chamado(user, order):
     call = m.Chamado.objects.filter(ordem=order).first()
     if not call:
         return
-    target = {'ABERTA': 'CONVERTIDO', 'AGENDADA': 'AGENDADO', 'DESLOCAMENTO': 'EM_ATENDIMENTO', 'EXECUCAO': 'EM_ATENDIMENTO', 'AG_PECA': 'AG_PECA', 'AG_CLIENTE': 'AG_CLIENTE', 'AG_APROVACAO': 'AG_APROVACAO', 'FINALIZADA': 'CONCLUIDO', 'APROVADA': 'CONCLUIDO', 'FATURADA': 'CONCLUIDO', 'CANCELADA': 'CANCELADO'}[order.status]
+    mapping = {
+        'ABERTA': 'CONVERTIDO',
+        'AGENDADA': 'AGENDADO',
+        'DESLOCAMENTO': 'EM_ATENDIMENTO',
+        'EXECUCAO': 'EM_ATENDIMENTO',
+        'AG_PECA': 'AG_PECA',
+        'AG_CLIENTE': 'AG_CLIENTE',
+        'AG_APROVACAO': 'AG_APROVACAO',
+        'AG_ACEITE_UNIDADE': 'AG_ACEITE_UNIDADE',
+        'FINALIZADA': 'CONCLUIDO',
+        'APROVADA': 'ACEITO_FINALIZADO' if call.aceito_em else 'CONCLUIDO',
+        'FATURADA': 'CONCLUIDO',
+        'CANCELADA': 'CANCELADO',
+    }
+    target = mapping[order.status]
+
+    from operacao.contract_governance import _atualizar_pausa_sla, _registrar_evento_contratual, notificar_usuarios_contrato
+    from operacao.contract_governance_models import VinculoUsuarioContrato
+
+    if order.status == 'FINALIZADA' and call.contrato_id:
+        has_unit_workflow = VinculoUsuarioContrato.objects.filter(
+            contrato_id=call.contrato_id,
+            ativo=True,
+            papel__in=('DIRETOR_HOSPITAL', 'GERENTE_UBS', 'SUPERVISOR_CONTRATO'),
+        ).exists()
+        if has_unit_workflow or call.supervisor_responsavel_id:
+            target = 'AG_ACEITE_UNIDADE'
+
     if call.status != target:
         old = call.status
+        _atualizar_pausa_sla(call, old, target)
         call.status = target
+        call.equipamento = order.equipamento
+        call.equipamento_vinculo_pendente = order.equipamento_vinculo_pendente
         gs.write(call)
         gs.audit(user, 'CHAMADO_ATENDIMENTO', call, {'os': order.pk, 'anterior': old, 'posterior': target})
+        if target == 'AG_ACEITE_UNIDADE' and user:
+            _registrar_evento_contratual(
+                user,
+                'EXECUCAO_CONCLUIDA',
+                chamado=call,
+                ordem=order,
+                status_anterior=old,
+                status_posterior=target,
+                observacao=f'Execução técnica concluída na {order.numero}; aguardando aceite da unidade.',
+            )
+            notificar_usuarios_contrato(
+                call.contrato,
+                chave=f'ctr-chamado:{call.pk}:aceite-pendente',
+                titulo=f'Aguardando Aceite da Unidade · {call.numero}',
+                mensagem=f'{order.numero} concluída pelo técnico; realize o aceite eletrônico.',
+                link=f'/contrato-portal/chamados/{call.pk}/',
+                papeis_destino=('DIRETOR_HOSPITAL', 'GERENTE_UBS', 'SUPERVISOR_CONTRATO', 'SECRETARIO_SAUDE'),
+                unidade_id=call.unidade_id,
+            )
 
 
 def validar_respostas_checklist(order, required=True):
@@ -223,10 +272,10 @@ def chamado_os(user, pk, tecnico_id):
     call = m.Chamado.objects.select_for_update().get(pk=pk)
     if call.ordem_id:
         return call.ordem
-    if call.status not in ['ABERTO', 'TRIAGEM', 'AG_AGENDAMENTO', 'AGENDADO'] or not call.equipamento_id:
-        raise ValidationError('Chamado aberto precisa de equipamento para gerar OS.')
-    tech = Tecnico.objects.get(pk=tecnico_id, ativo=True)
-    order = OrdemServico(cliente=call.cliente, unidade=call.unidade, equipamento=call.equipamento, tecnico=tech, contrato=call.contrato, prioridade=call.prioridade, tipo_atendimento=call.tipo or 'CORRETIVA', defeito=call.descricao, prazo=call.prazo, agendada_para=call.agendada_para, agendada_ate=call.agendada_ate, status='AGENDADA' if call.agendada_para else 'ABERTA')
+    if call.status not in ['ABERTO', 'TRIAGEM', 'AG_AGENDAMENTO', 'AGENDADO', 'APROVADO_CONTRATO']:
+        raise ValidationError('Chamado precisa estar aberto, em triagem ou aprovado para gerar OS.')
+    tech = Tecnico.objects.get(pk=tecnico_id, ativo=True) if tecnico_id else None
+    order = OrdemServico(cliente=call.cliente, unidade=call.unidade, equipamento=call.equipamento, tecnico=tech, contrato=call.contrato, contrato_sla_horas=call.sla_horas, prioridade=call.prioridade, tipo_atendimento=call.tipo or 'CORRETIVA', defeito=call.descricao, prazo=call.prazo, agendada_para=call.agendada_para, agendada_ate=call.agendada_ate, status='AGENDADA' if call.agendada_para else 'ABERTA')
     validate_conflicts(user, order, exclude_call_id=call.pk)
     order.save()
     os_services.auditar(order, user, 'CRIACAO', os_services.snapshot(order))

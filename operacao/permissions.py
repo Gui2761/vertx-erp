@@ -3,12 +3,17 @@ from gestao.permissions import allowed
 from . import models as m
 
 ROLES = {
-    'operacional': ('ADMIN', 'GESTOR', 'TECNICO'),
-    'gestao': ('ADMIN', 'GESTOR'),
+    'operacional': ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'TECNICO'),
+    'gestao': ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA'),
     'compras': ('ADMIN', 'GESTOR', 'ESTOQUE'),
     'financeiro': ('ADMIN', 'GESTOR', 'FINANCEIRO', 'CONTABILIDADE'),
     'financeiro_escrever': ('ADMIN', 'GESTOR', 'FINANCEIRO'),
     'portal': ('CLIENTE',),
+    'contrato_portal': ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'SECRETARIO_SAUDE', 'SUPERVISOR_CONTRATO', 'DIRETOR_HOSPITAL', 'GERENTE_UBS'),
+    'contrato_dashboard': ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'SECRETARIO_SAUDE', 'SUPERVISOR_CONTRATO'),
+    'contrato_supervisao': ('ADMIN', 'GESTOR', 'SUPERVISOR_CONTRATO'),
+    'contrato_unidade_solicitar': ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'SUPERVISOR_CONTRATO', 'DIRETOR_HOSPITAL', 'GERENTE_UBS'),
+    'contrato_escopo_gerenciar': ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'SUPERVISOR_CONTRATO'),
 }
 
 def require(user, capability):

@@ -2,6 +2,35 @@
 {% block title %}{{ ordem.numero }}{% endblock %}
 {% block content %}<main class="os-page"><div class="os-actions mb-3"><h1>{{ ordem.numero }}</h1><span>{{ ordem.get_status_display }}</span><a class="btn btn-outline-secondary" href="{% url 'ordens:lista' %}">Voltar</a><a class="btn btn-outline-info" href="{% url 'operacao:mobile_qr' %}"><i class="bi bi-qr-code-scan me-1"></i> Ler QR Equipamento</a>{% if ordem.status != 'FINALIZADA' and ordem.status != 'APROVADA' and ordem.status != 'FATURADA' and ordem.status != 'CANCELADA' %}<a class="btn btn-outline-primary" href="{% url 'ordens:editar' ordem.pk %}">Editar atendimento</a>{% endif %}</div>
 {% include 'ordens/resumo.html' %}{% include 'operacao/os_extras.html' %}
+{% if gestor and ordem.equipamento_vinculo_pendente or gestor and not ordem.equipamento_id %}
+<section class="card card-body border-warning my-3">
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+    <strong class="text-warning-emphasis"><i class="bi bi-link-45deg me-1"></i>Vínculo pendente entre Equipamento e Unidade (UBS/Hospital)</strong>
+    <span class="badge text-bg-warning">Regularização posterior</span>
+  </div>
+  <form method="post" action="{% url 'ordens:regularizar_vinculo' ordem.pk %}" class="row g-2 align-items-end">
+    {% csrf_token %}
+    <div class="col-md-6">
+      <label class="form-label small mb-1">Equipamento do cliente</label>
+      <select name="equipamento_id" class="form-select form-select-sm" required>
+        <option value="">Selecione o equipamento...</option>
+        {% for eq in equipamentos_regularizacao %}
+        <option value="{{ eq.pk }}" {% if ordem.equipamento_id == eq.pk %}selected{% endif %}>{{ eq.nome }}{% if not eq.unidade_id %} (Sem vínculo prévio){% endif %}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-3">
+      <div class="form-check mb-1">
+        <input class="form-check-input" type="checkbox" name="vincular_unidade" value="1" id="chkRegVinc" checked>
+        <label class="form-check-label small" for="chkRegVinc">Vincular equipamento à unidade da OS</label>
+      </div>
+    </div>
+    <div class="col-md-3 text-end">
+      <button type="submit" class="btn btn-warning btn-sm fw-semibold">Regularizar vínculo</button>
+    </div>
+  </form>
+</section>
+{% endif %}
 {% modulo_permitido 'estoque' as estoque_permitido %}{% if estoque_permitido and ordem.status != 'FINALIZADA' and ordem.status != 'APROVADA' and ordem.status != 'FATURADA' and ordem.status != 'CANCELADA' %}<a class="btn btn-outline-primary mb-3" href="{% url 'gestao:movimentar' %}?ordem={{ ordem.pk }}">Registrar utilização / devolução de peça</a>{% endif %}
 <div id="atendimento"></div>{% if ordem.tecnico_id %}{% if ordem.status == 'ABERTA' or ordem.status == 'AGENDADA' or ordem.status == 'DESLOCAMENTO' %}{% url 'ordens:iniciar' ordem.pk as action %}{% include 'ordens/geo_form.html' with label='Iniciar atendimento' %}{% endif %}{% else %}<p class="alert alert-info">Atribua um técnico no planejamento antes de iniciar.</p>{% endif %}
 {% if ordem.status == 'EXECUCAO' %}<section class="card card-body mb-3"><h2 class="h4">Adicionar foto</h2><form method="post" enctype="multipart/form-data" action="{% url 'ordens:foto_adicionar' ordem.pk %}">{% csrf_token %}{{ foto_form.as_p }}<button class="btn btn-outline-primary">Adicionar foto</button></form></section>{% url 'ordens:preparar' ordem.pk as action %}{% include 'ordens/geo_form.html' with label='Conferir e finalizar atendimento' %}{% endif %}
