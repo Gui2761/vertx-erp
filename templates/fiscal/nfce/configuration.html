@@ -472,6 +472,123 @@
           </div>
         </div>
       </div>
+
+      <!-- Card 5: NFS-e Universal (Todos os Municípios · Padrão Nacional + Gateways) -->
+      <div class="col-12">
+        <div class="vtx-card">
+          <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+            <h2 class="mb-0 border-0 p-0"><i class="bi bi-globe2 me-2 text-info"></i>NFS-e Universal (Todos os Municípios do Brasil)</h2>
+            <span class="badge {% if nfse_cfg.ambiente == 'PRODUCAO' %}bg-success{% elif nfse_cfg.ambiente == 'HOMOLOGACAO' %}bg-info text-dark{% else %}bg-secondary{% endif %} px-3 py-1">
+              {{ nfse_cfg.motor|default:'NFSE_ADN' }} · {{ nfse_cfg.ambiente|default:'HOMOLOGACAO' }}
+            </span>
+          </div>
+          <p class="text-secondary small mb-3">
+            Configure o motor de NFS-e desta organização. Use <strong>Padrão Nacional (SEFIN/ADN)</strong> para emissão direta gratuita com o Certificado A1 nos municípios conveniados, ou <strong>Nuvem Fiscal / Focus NFe</strong> para cobertura nacional unificada (ABRASF, Ginfes, WebISS, Betha, ISSNet e ADN).
+          </p>
+
+          <div class="row g-3 mb-3">
+            <div class="col-md-5">
+              <label class="form-label text-white small fw-bold">Provedor / Motor NFS-e</label>
+              <select name="nfse_motor" class="form-select" style="background: #080d17; color: #fff; border-color: rgba(255,255,255,0.18);">
+                <option value="NFSE_ADN" {% if nfse_cfg.motor == 'NFSE_ADN' or nfse_cfg.motor == 'NFSE_ADN_HOM' %}selected{% endif %}>Padrão Nacional Direto (SEFIN/ADN · mTLS A1)</option>
+                <option value="NFSE_NUVEM_FISCAL" {% if nfse_cfg.motor == 'NFSE_NUVEM_FISCAL' %}selected{% endif %}>Nuvem Fiscal (Todos os Municípios · API REST)</option>
+                <option value="NFSE_FOCUS_NFE" {% if nfse_cfg.motor == 'NFSE_FOCUS_NFE' %}selected{% endif %}>Focus NFe (Todos os Municípios · API REST)</option>
+                <option value="SIMULADOR" {% if nfse_cfg.motor == 'SIMULADOR' %}selected{% endif %}>Simulador Local (Sem transmissão externa)</option>
+              </select>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label text-white small fw-bold">Ambiente NFS-e</label>
+              <select name="nfse_ambiente" class="form-select" style="background: #080d17; color: #fff; border-color: rgba(255,255,255,0.18);">
+                <option value="HOMOLOGACAO" {% if nfse_cfg.ambiente == 'HOMOLOGACAO' %}selected{% endif %}>HOMOLOGAÇÃO (Testes)</option>
+                <option value="PRODUCAO" {% if nfse_cfg.ambiente == 'PRODUCAO' %}selected{% endif %}>PRODUÇÃO (Validade fiscal)</option>
+                <option value="SIMULACAO" {% if nfse_cfg.ambiente == 'SIMULACAO' %}selected{% endif %}>SIMULAÇÃO (Local)</option>
+              </select>
+            </div>
+            <div class="col-md-2">
+              <label class="form-label text-white small fw-bold">IBGE Serviço (7 díg.)</label>
+              <input type="text" name="nfse_municipio_ibge" class="form-control" maxlength="7" value="{{ nfse_cfg.municipio_ibge|default:ibge }}" placeholder="2800308" style="background: #080d17; color: #fff; border-color: rgba(255,255,255,0.18);">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label text-white small fw-bold">Alíquota ISS (%)</label>
+              <input type="text" name="nfse_aliquota_iss" class="form-control" value="{{ nfse_cfg.aliquota_iss|default:'5.00' }}" placeholder="5.00" style="background: #080d17; color: #fff; border-color: rgba(255,255,255,0.18);">
+            </div>
+          </div>
+
+          <div class="row g-3 mb-3">
+            <div class="col-md-3">
+              <label class="form-label text-white small fw-bold">Cód. Serviço (LC 116 / NBS)</label>
+              <input type="text" name="nfse_codigo_servico" class="form-control" value="{{ nfse_cfg.codigo_servico_padrao|default:'01.07.01' }}" placeholder="01.07.01" style="background: #080d17; color: #fff; border-color: rgba(255,255,255,0.18);">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label text-white small fw-bold">Cód. Trib. Municipal (opcional)</label>
+              <input type="text" name="nfse_codigo_tributacao_municipio" class="form-control" value="{{ nfse_cfg.codigo_tributacao_municipio }}" placeholder="Ex: 010700100" style="background: #080d17; color: #fff; border-color: rgba(255,255,255,0.18);">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label text-white small fw-bold">Simples Nacional</label>
+              <select name="nfse_opcao_simples" class="form-select" style="background: #080d17; color: #fff; border-color: rgba(255,255,255,0.18);">
+                <option value="2" {% if nfse_cfg.opcao_simples == '2' %}selected{% endif %}>Optante ME/EPP</option>
+                <option value="3" {% if nfse_cfg.opcao_simples == '3' %}selected{% endif %}>Optante MEI</option>
+                <option value="1" {% if nfse_cfg.opcao_simples == '1' %}selected{% endif %}>Não Optante</option>
+              </select>
+            </div>
+            <div class="col-md-2">
+              <label class="form-label text-white small fw-bold">ISS Retido</label>
+              <select name="nfse_retencao_iss" class="form-select" style="background: #080d17; color: #fff; border-color: rgba(255,255,255,0.18);">
+                <option value="1" {% if nfse_cfg.retencao_iss == '1' %}selected{% endif %}>1 · Não Retido</option>
+                <option value="2" {% if nfse_cfg.retencao_iss == '2' %}selected{% endif %}>2 · Retido Tomador</option>
+              </select>
+            </div>
+            <div class="col-md-1">
+              <label class="form-label text-white small fw-bold">Série</label>
+              <input type="text" name="nfse_serie_dps" class="form-control" value="{{ nfse_cfg.serie_dps|default:'1' }}" style="background: #080d17; color: #fff; border-color: rgba(255,255,255,0.18);">
+            </div>
+            <div class="col-md-1">
+              <label class="form-label text-white small fw-bold">Próx. Nº</label>
+              <input type="number" name="nfse_proximo_numero_dps" min="1" class="form-control" value="{{ nfse_cfg.proximo_numero_dps|default:'1' }}" style="background: #080d17; color: #fff; border-color: rgba(255,255,255,0.18);">
+            </div>
+          </div>
+
+          <input type="hidden" name="nfse_exigibilidade_iss" value="{{ nfse_cfg.exigibilidade_iss|default:'1' }}">
+          <input type="hidden" name="nfse_regime_especial" value="{{ nfse_cfg.regime_especial }}">
+          <input type="hidden" name="nfse_natureza_operacao" value="{{ nfse_cfg.natureza_operacao_nfse|default:'Prestação de Serviços' }}">
+
+          <div class="p-3 rounded-3" style="background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(56, 189, 248, 0.22);">
+            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">
+              <span class="small fw-bold text-info"><i class="bi bi-shield-lock me-1"></i>Cofre Criptografado de Credenciais de Gateway (Opcional — exigido apenas para Nuvem Fiscal ou Focus NFe)</span>
+              {% if cert_info.tem_certificado %}
+              <button type="submit" name="acao" value="sincronizar_a1_nuvem_fiscal" formnovalidate class="btn btn-sm btn-outline-info py-1 px-2">
+                <i class="bi bi-cloud-upload me-1"></i>Enviar A1 para Nuvem Fiscal
+              </button>
+              {% endif %}
+            </div>
+            <div class="row g-2 align-items-end">
+              <div class="col-md-4">
+                <label class="form-label text-secondary small mb-1">
+                  Nuvem Fiscal Client ID
+                  {% if nfse_cfg.has_nuvem_fiscal_credentials %}<span class="badge bg-success ms-1">Configurado ({{ nfse_cfg.nuvem_fiscal_client_id_masked }})</span>{% endif %}
+                </label>
+                <input type="password" name="nuvem_fiscal_client_id" autocomplete="new-password" class="form-control form-control-sm" placeholder="Preencha para definir/alterar Client ID" style="background: #080d17; color: #fff; border-color: rgba(255,255,255,0.18);">
+              </div>
+              <div class="col-md-4">
+                <label class="form-label text-secondary small mb-1">Nuvem Fiscal Client Secret</label>
+                <input type="password" name="nuvem_fiscal_client_secret" autocomplete="new-password" class="form-control form-control-sm" placeholder="Preencha para definir/alterar Client Secret" style="background: #080d17; color: #fff; border-color: rgba(255,255,255,0.18);">
+              </div>
+              <div class="col-md-4">
+                <label class="form-label text-secondary small mb-1">
+                  Focus NFe Token
+                  {% if nfse_cfg.has_focus_nfe_token %}<span class="badge bg-success ms-1">Configurado ({{ nfse_cfg.focus_nfe_token_masked }})</span>{% endif %}
+                </label>
+                <input type="password" name="focus_nfe_token" autocomplete="new-password" class="form-control form-control-sm" placeholder="Preencha para definir/alterar Token Focus NFe" style="background: #080d17; color: #fff; border-color: rgba(255,255,255,0.18);">
+              </div>
+            </div>
+            {% if nfse_cfg.gateway_cert_sincronizado_em %}
+            <div class="text-success small mt-2">
+              <i class="bi bi-check-circle me-1"></i>Último envio do Certificado A1 para Nuvem Fiscal: {{ nfse_cfg.gateway_cert_sincronizado_em }}
+            </div>
+            {% endif %}
+          </div>
+        </div>
+      </div>
     </div>
 
     <div class="d-flex align-items-center justify-content-end gap-3 mt-4 pt-3 border-top" style="border-color: rgba(255,255,255,0.08) !important;">

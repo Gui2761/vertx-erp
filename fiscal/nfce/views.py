@@ -23,6 +23,8 @@ def configuracao(request, pk=None):
     from django.utils import timezone
     from platform_core.access import effective_role
     from platform_core.context import tenant_context
+    from fiscal.nfse.config_vault import get_nfse_config, save_nfse_config
+    from fiscal.motors.nfse_gateway import sincronizar_certificado_nuvem_fiscal
     from .cert_vault import remove_certificate_a1, resolve_certificate_status, store_certificate_a1
 
     role = effective_role(request.user)
@@ -66,6 +68,48 @@ def configuracao(request, pk=None):
             if acao == 'remover_certificado':
                 remove_certificate_a1(org, empresa)
                 messages.info(request, 'Certificado Digital A1 desvinculado com sucesso.')
+                return redirect('operacao:fiscal_configuracao')
+            if acao == 'sincronizar_a1_nuvem_fiscal':
+                try:
+                    if 'nfse_motor' in request.POST:
+                        save_nfse_config(
+                            org,
+                            empresa,
+                            {
+                                'motor': request.POST.get('nfse_motor', 'NFSE_NUVEM_FISCAL'),
+                                'ambiente': request.POST.get('nfse_ambiente', 'HOMOLOGACAO'),
+                                'municipio_ibge': request.POST.get('nfse_municipio_ibge') or request.POST.get('ibge', ''),
+                                'municipio_nome': request.POST.get('municipio', ''),
+                                'uf': request.POST.get('uf', ''),
+                                'inscricao_municipal': request.POST.get('inscricao_municipal', ''),
+                                'codigo_servico_padrao': request.POST.get('nfse_codigo_servico', '01.07.01'),
+                                'codigo_tributacao_municipio': request.POST.get('nfse_codigo_tributacao_municipio', ''),
+                                'aliquota_iss': request.POST.get('nfse_aliquota_iss', '5.00'),
+                                'exigibilidade_iss': request.POST.get('nfse_exigibilidade_iss', '1'),
+                                'retencao_iss': request.POST.get('nfse_retencao_iss', '1'),
+                                'opcao_simples': request.POST.get('nfse_opcao_simples', '2'),
+                                'regime_especial': request.POST.get('nfse_regime_especial', ''),
+                                'serie_dps': request.POST.get('nfse_serie_dps', '1'),
+                                'proximo_numero_dps': request.POST.get('nfse_proximo_numero_dps', '1'),
+                                'natureza_operacao_nfse': request.POST.get('nfse_natureza_operacao', 'Prestação de Serviços'),
+                            },
+                            secrets_update={
+                                'nuvem_fiscal_client_id': request.POST.get('nuvem_fiscal_client_id', ''),
+                                'nuvem_fiscal_client_secret': request.POST.get('nuvem_fiscal_client_secret', ''),
+                                'focus_nfe_token': request.POST.get('focus_nfe_token', ''),
+                            },
+                            filial=filial,
+                        )
+                    sync_ret = sincronizar_certificado_nuvem_fiscal(org, empresa=empresa, filial=filial)
+                    messages.success(
+                        request,
+                        f"✅ Certificado A1 e cadastro fiscal sincronizados com a Nuvem Fiscal ({sync_ret['ambiente']}) às {sync_ret['carimbo']}.",
+                    )
+                except ValidationError as exc:
+                    err_text = '; '.join(exc.messages) if hasattr(exc, 'messages') else str(exc)
+                    messages.error(request, f'❌ Falha ao sincronizar com Nuvem Fiscal: {err_text}')
+                except Exception as exc:
+                    messages.error(request, f'❌ Erro na comunicação com Nuvem Fiscal: {exc}')
                 return redirect('operacao:fiscal_configuracao')
 
             csc_id = request.POST.get('csc_id', '').strip()
@@ -223,6 +267,37 @@ def configuracao(request, pk=None):
                         s_obj.proximo_numero = proximo_numero
                         s_obj._service_write = True
                         s_obj.save()
+
+                if 'nfse_motor' in request.POST:
+                    save_nfse_config(
+                        org,
+                        empresa,
+                        {
+                            'motor': request.POST.get('nfse_motor', 'NFSE_ADN'),
+                            'ambiente': request.POST.get('nfse_ambiente', 'HOMOLOGACAO'),
+                            'municipio_ibge': request.POST.get('nfse_municipio_ibge') or ibge,
+                            'municipio_nome': municipio,
+                            'uf': uf,
+                            'inscricao_municipal': inscricao_municipal,
+                            'codigo_servico_padrao': request.POST.get('nfse_codigo_servico', '01.07.01'),
+                            'codigo_tributacao_municipio': request.POST.get('nfse_codigo_tributacao_municipio', ''),
+                            'aliquota_iss': request.POST.get('nfse_aliquota_iss', '5.00'),
+                            'exigibilidade_iss': request.POST.get('nfse_exigibilidade_iss', '1'),
+                            'retencao_iss': request.POST.get('nfse_retencao_iss', '1'),
+                            'opcao_simples': request.POST.get('nfse_opcao_simples', '2'),
+                            'regime_especial': request.POST.get('nfse_regime_especial', ''),
+                            'serie_dps': request.POST.get('nfse_serie_dps', '1'),
+                            'proximo_numero_dps': request.POST.get('nfse_proximo_numero_dps', '1'),
+                            'natureza_operacao_nfse': request.POST.get('nfse_natureza_operacao', 'Prestação de Serviços'),
+                        },
+                        secrets_update={
+                            'nuvem_fiscal_client_id': request.POST.get('nuvem_fiscal_client_id', ''),
+                            'nuvem_fiscal_client_secret': request.POST.get('nuvem_fiscal_client_secret', ''),
+                            'focus_nfe_token': request.POST.get('focus_nfe_token', ''),
+                            'limpar_credenciais_gateway': request.POST.get('limpar_credenciais_nfse') == '1',
+                        },
+                        filial=filial,
+                    )
             except ValidationError as exc:
                 err_text = '; '.join(exc.messages) if hasattr(exc, 'messages') else str(exc)
                 messages.error(request, f'Verifique os campos fiscais informados: {err_text}')
@@ -256,6 +331,7 @@ def configuracao(request, pk=None):
         municipio = end_info.get('municipio') or (org.cidade or '')
         uf = end_info.get('uf') or (getattr(perfil, 'uf', '') if perfil else '') or (org.uf or '')
         ibge = end_info.get('ibge') or (getattr(perfil, 'municipio_ibge', '') if perfil else '')
+        nfse_cfg = get_nfse_config(org, empresa=empresa, filial=filial)
 
         return render(request, 'fiscal/nfce/configuration.html', {
             'config': None,
@@ -279,6 +355,7 @@ def configuracao(request, pk=None):
             'municipio': municipio,
             'uf': uf,
             'ibge': ibge,
+            'nfse_cfg': nfse_cfg,
         })
 
 

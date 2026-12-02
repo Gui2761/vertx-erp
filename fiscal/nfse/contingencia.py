@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -26,6 +27,7 @@ from fiscal.nfse.contracts import (
 )
 from fiscal.nfse.danfse import gerar_danfse_pdf
 from fiscal.nfse.dps import dps_para_xml_bytes, gerar_chave_dps
+from fiscal.nfse.utils import montar_danfse_payload_de_doc
 from fiscal.tributaria import gerar_nota_json_rtc
 
 
@@ -177,6 +179,7 @@ class MotorNFSeContingencia:
 
         det = getattr(doc, 'detalhesnfse', None)
         if det is None:
+            perfil = getattr(doc.estabelecimento, 'perfil_fiscal', None) if doc.estabelecimento else None
             mun_inc = _digits(doc.municipio or (getattr(perfil, 'municipio_ibge', '') if perfil else '') or '').zfill(7)[:7]
             det = m.DetalhesNFSe(
                 documento=doc,
@@ -192,24 +195,15 @@ class MotorNFSeContingencia:
         det._service_write = True
         det.save()
 
-        danfse_provisorio = gerar_danfse_pdf({
-            'numero': rps_codigo,
-            'chave_acesso': dps_id,
-            'codigo_verificacao': 'CONTINGÊNCIA OFFLINE',
-            'data_emissao': timezone.now().strftime('%d/%m/%Y %H:%M'),
-            'municipio': f'{doc.municipio or "ADN"} · PROVISÓRIO',
-            'prestador_nome': f"{doc.organization.razao_social} [EM CONTINGÊNCIA RPS]",
-            'prestador_cnpj': doc.organization.cnpj or '',
-            'prestador_im': getattr(doc.estabelecimento, 'inscricao_municipal', '') or getattr(doc.organization, 'inscricao_municipal', '') or '',
-            'tomador_nome': doc.cliente.nome_razao_social if doc.cliente else 'Tomador',
-            'tomador_doc': doc.cliente.cpf_cnpj if doc.cliente else '-',
-            'descricao_servico': f"[RPS OFFLINE · {motivo_contingencia.strip()}] {doc.descricao}",
-            'codigo_servico': doc.codigo_servico or '010701',
-            'valor_servico': f'{doc.valor:.2f}',
-            'valor_iss': '0.00',
-            'valor_liquido': f'{doc.valor:.2f}',
-            'url_consulta': f'https://adn.nfse.gov.br/consulta/{dps_id}',
-        })
+        danfse_payload = montar_danfse_payload_de_doc(
+            doc,
+            chave_acesso=dps_id,
+            numero_nfse=rps_codigo,
+            aliquota_iss=Decimal('0.00'),
+        )
+        danfse_payload['prestador']['razao_social'] = f"{danfse_payload['prestador']['razao_social']} [CONTINGÊNCIA RPS]"
+        danfse_payload['servico']['discriminacao'] = f"[RPS OFFLINE · {motivo_contingencia.strip()}] {doc.descricao}"
+        danfse_provisorio = gerar_danfse_pdf(danfse_payload)
 
         m.Documento.objects.create(
             titulo=f'NFS-e {rps_codigo} DPS Offline (Contingência)',
@@ -298,7 +292,7 @@ def emitir_nfse_com_contingencia(
             impostos={'rtc': rtc_override} if rtc_override else {},
             criado_por=user,
         )
-        mun_inc = _digits(municipio or getattr(getattr(estab, 'perfil_fiscal', None), 'municipio_ibge', '') or '').zfill(7)[:7]
+        mun_inc = _digits(municipio or getattr(getattr(estabelecimento, 'perfil_fiscal', None), 'municipio_ibge', '') or '').zfill(7)[:7]
         write(m.DetalhesNFSe(
             documento=doc,
             competencia=timezone.localdate(),
@@ -312,7 +306,7 @@ def emitir_nfse_com_contingencia(
                 raise TimeoutError('Timeout na comunicação com SEFIN/ADN Nacional.')
             if motor_adn is not None:
                 return motor_adn(doc)
-            # Quando não há contingência direta nem falha simulada, também gera nota oficial ADN em homologação
+            # Quando não há contingência direta nem falha simulada, gera NFS-e em homologação/ADN
             with transaction.atomic():
                 locked = m.DocumentoFiscal.objects.select_for_update().get(pk=doc.pk)
                 serie_obj = m.SerieFiscal.objects.select_for_update().get(pk=locked.serie_fiscal_id)
@@ -338,22 +332,14 @@ def emitir_nfse_com_contingencia(
                 det.nota_json = nota_json or {}
                 det._service_write = True
                 det.save()
-                pdf = gerar_danfse_pdf({
-                    'numero': locked.numero,
-                    'chave_acesso': chave,
-                    'codigo_verificacao': locked.protocolo[-8:],
-                    'data_emissao': timezone.now().strftime('%d/%m/%Y %H:%M'),
-                    'municipio': municipio,
-                    'prestador_nome': org.razao_social,
-                    'prestador_cnpj': org.cnpj or '',
-                    'tomador_nome': cliente.nome_razao_social,
-                    'tomador_doc': cliente.cpf_cnpj,
-                    'descricao_servico': descricao,
-                    'codigo_servico': codigo_servico,
-                    'valor_servico': f'{valor:.2f}',
-                    'valor_liquido': f'{valor:.2f}',
-                    'url_consulta': f'https://adn.nfse.gov.br/consulta/{chave}',
-                })
+                pdf = gerar_danfse_pdf(
+                    montar_danfse_payload_de_doc(
+                        locked,
+                        chave_acesso=chave,
+                        numero_nfse=locked.numero,
+                        aliquota_iss=dados.servico.aliquota_iss,
+                    )
+                )
                 m.Documento.objects.create(
                     titulo=f'NFS-e {locked.numero} XML ADN',
                     tipo='FISCAL_XML',
@@ -438,22 +424,13 @@ def sincronizar_nfse_contingencia(
                 det.ultimo_erro_sincronizacao = ''
                 det._service_write = True
                 det.save()
-            pdf = gerar_danfse_pdf({
-                'numero': doc.numero,
-                'chave_acesso': chave,
-                'codigo_verificacao': protocolo[-8:],
-                'data_emissao': timezone.now().strftime('%d/%m/%Y %H:%M'),
-                'municipio': doc.municipio or 'ADN',
-                'prestador_nome': doc.organization.razao_social,
-                'prestador_cnpj': doc.organization.cnpj or '',
-                'tomador_nome': doc.cliente.nome_razao_social if doc.cliente else 'Tomador',
-                'tomador_doc': doc.cliente.cpf_cnpj if doc.cliente else '-',
-                'descricao_servico': doc.descricao,
-                'codigo_servico': doc.codigo_servico or '010701',
-                'valor_servico': f'{doc.valor:.2f}',
-                'valor_liquido': f'{doc.valor:.2f}',
-                'url_consulta': f'https://adn.nfse.gov.br/consulta/{chave}',
-            })
+            pdf = gerar_danfse_pdf(
+                montar_danfse_payload_de_doc(
+                    doc,
+                    chave_acesso=chave,
+                    numero_nfse=str(doc.numero or doc.pk),
+                )
+            )
             m.Documento.objects.create(
                 titulo=f'DANFSE Definitivo NFS-e {doc.numero} (Sincronizada ADN)',
                 tipo='FISCAL_PDF',

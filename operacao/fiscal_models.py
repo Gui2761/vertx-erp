@@ -146,7 +146,10 @@ class ConfiguracaoFiscal(CadastroFiscal):
         choices=[
             ('SIMULADOR', 'Simulador local sem emissão'),
             ('NFCE_SVRS_HOM', 'NFC-e SVRS — somente homologação'),
+            ('NFSE_ADN', 'NFS-e Padrão Nacional (SEFIN/ADN)'),
             ('NFSE_ADN_HOM', 'NFS-e ADN Nacional — homologação'),
+            ('NFSE_NUVEM_FISCAL', 'NFS-e Nuvem Fiscal (Multi-Município)'),
+            ('NFSE_FOCUS_NFE', 'NFS-e Focus NFe (Multi-Município)'),
             ('NFSE_RPS_CONTINGENCIA', 'NFS-e Contingência RPS Offline'),
             ('NFE_SEFAZ_HOM', 'NF-e SEFAZ v4.00 — homologação'),
         ],
@@ -174,6 +177,8 @@ class ConfiguracaoFiscal(CadastroFiscal):
             raise ValidationError('Proposta documental pendente não pode habilitar emissão nem outro ambiente.')
         if self.motor == 'NFCE_SVRS_HOM' and (self.tipo != 'NFCE' or self.ambiente != 'HOMOLOGACAO'):
             raise ValidationError('Motor SVRS restrito à NFC-e em homologação.')
+        if self.motor in ('NFSE_ADN', 'NFSE_NUVEM_FISCAL', 'NFSE_FOCUS_NFE') and self.tipo != 'NFSE':
+            raise ValidationError('Motor de NFS-e só pode ser configurado para documentos do tipo NFSE.')
         if self.motor == 'NFSE_ADN_HOM' and (self.tipo != 'NFSE' or self.ambiente != 'HOMOLOGACAO'):
             raise ValidationError('Motor ADN restrito à NFS-e em homologação.')
         if self.motor == 'NFE_SEFAZ_HOM' and (self.tipo != 'NFE' or self.ambiente != 'HOMOLOGACAO'):

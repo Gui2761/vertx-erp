@@ -15,26 +15,29 @@ SHA256_DIGEST_ALGO = "http://www.w3.org/2001/04/xmlenc#sha256"
 RSA_SHA256_SIG_ALGO = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"
 
 
-def assinar_xml_dps(xml_bytes: bytes, chave_privada: RSAPrivateKey, certificado: x509.Certificate) -> bytes:
-    """Assina digitalmente o documento XML da DPS usando XMLDSig padrão ICP-Brasil (RSA-SHA256)."""
+def assinar_xml_elemento(
+    xml_bytes: bytes,
+    chave_privada: RSAPrivateKey,
+    certificado: x509.Certificate,
+    *,
+    tag_alvo: str = "infDPS",
+) -> bytes:
+    """Assina digitalmente um nó XML identificado por `tag_alvo` via XMLDSig ICP-Brasil (RSA-SHA256)."""
     parser = etree.XMLParser(remove_blank_text=True)
     root = etree.fromstring(xml_bytes, parser=parser)
 
-    # Localiza o elemento a ser assinado (<infDPS>)
-    inf_dps = root.find("{*}infDPS")
-    if inf_dps is None:
-        raise ValueError("Elemento infDPS não encontrado no XML fornecido.")
+    alvo = root.find(f"{{*}}{tag_alvo}")
+    if alvo is None:
+        raise ValueError(f"Elemento {tag_alvo} não encontrado no XML fornecido.")
 
-    id_dps = inf_dps.get("Id")
-    if not id_dps:
-        raise ValueError("Atributo Id ausente no elemento infDPS.")
+    id_alvo = alvo.get("Id")
+    if not id_alvo:
+        raise ValueError(f"Atributo Id ausente no elemento {tag_alvo}.")
 
-    # 1. Canonicalização C14N do elemento infDPS e cálculo do DigestValue
-    c14n_inf_dps = etree.tostring(inf_dps, method="c14n", exclusive=False, with_comments=False)
-    digest_bytes = hashlib.sha256(c14n_inf_dps).digest()
+    c14n_alvo = etree.tostring(alvo, method="c14n", exclusive=False, with_comments=False)
+    digest_bytes = hashlib.sha256(c14n_alvo).digest()
     digest_b64 = base64.b64encode(digest_bytes).decode("ascii")
 
-    # 2. Construção do nó <Signature> com SignedInfo
     ds = f"{{{XMLDSIG_NS}}}"
     signature = etree.SubElement(root, ds + "Signature", nsmap={None: XMLDSIG_NS})
 
@@ -42,7 +45,7 @@ def assinar_xml_dps(xml_bytes: bytes, chave_privada: RSAPrivateKey, certificado:
     etree.SubElement(signed_info, ds + "CanonicalizationMethod", Algorithm=C14N_ALGO)
     etree.SubElement(signed_info, ds + "SignatureMethod", Algorithm=RSA_SHA256_SIG_ALGO)
 
-    reference = etree.SubElement(signed_info, ds + "Reference", URI=f"#{id_dps}")
+    reference = etree.SubElement(signed_info, ds + "Reference", URI=f"#{id_alvo}")
     transforms = etree.SubElement(reference, ds + "Transforms")
     etree.SubElement(transforms, ds + "Transform", Algorithm=ENVELOPED_ALGO)
     etree.SubElement(transforms, ds + "Transform", Algorithm=C14N_ALGO)
@@ -50,7 +53,6 @@ def assinar_xml_dps(xml_bytes: bytes, chave_privada: RSAPrivateKey, certificado:
     etree.SubElement(reference, ds + "DigestMethod", Algorithm=SHA256_DIGEST_ALGO)
     etree.SubElement(reference, ds + "DigestValue").text = digest_b64
 
-    # 3. Canonicalização C14N do SignedInfo e cálculo da SignatureValue
     c14n_signed_info = etree.tostring(signed_info, method="c14n", exclusive=False, with_comments=False)
     signature_bytes = chave_privada.sign(
         c14n_signed_info,
@@ -60,7 +62,6 @@ def assinar_xml_dps(xml_bytes: bytes, chave_privada: RSAPrivateKey, certificado:
     signature_b64 = base64.b64encode(signature_bytes).decode("ascii")
     etree.SubElement(signature, ds + "SignatureValue").text = signature_b64
 
-    # 4. Inclusão dos dados do Certificado Digital X.509 em KeyInfo
     key_info = etree.SubElement(signature, ds + "KeyInfo")
     x509_data = etree.SubElement(key_info, ds + "X509Data")
     cert_der = certificado.public_bytes(Encoding.DER)
@@ -70,14 +71,24 @@ def assinar_xml_dps(xml_bytes: bytes, chave_privada: RSAPrivateKey, certificado:
     return etree.tostring(root, encoding="utf-8", xml_declaration=True, pretty_print=True)
 
 
-def verificar_assinatura_dps(xml_assinado_bytes: bytes) -> bool:
-    """Valida a integridade da assinatura XMLDSig de uma DPS assinada."""
+def assinar_xml_dps(xml_bytes: bytes, chave_privada: RSAPrivateKey, certificado: x509.Certificate) -> bytes:
+    """Assina digitalmente o documento XML da DPS usando XMLDSig padrão ICP-Brasil (RSA-SHA256)."""
+    return assinar_xml_elemento(xml_bytes, chave_privada, certificado, tag_alvo="infDPS")
+
+
+def assinar_xml_evento(xml_bytes: bytes, chave_privada: RSAPrivateKey, certificado: x509.Certificate) -> bytes:
+    """Assina digitalmente pedido de registro de evento NFS-e Nacional (`<pedRegEvento>`)."""
+    return assinar_xml_elemento(xml_bytes, chave_privada, certificado, tag_alvo="infPedReg")
+
+
+def verificar_assinatura_dps(xml_assinado_bytes: bytes, *, tag_alvo: str = "infDPS") -> bool:
+    """Valida a integridade da assinatura XMLDSig de uma DPS ou evento assinado."""
     parser = etree.XMLParser(remove_blank_text=True)
     root = etree.fromstring(xml_assinado_bytes, parser=parser)
 
-    inf_dps = root.find("{*}infDPS")
+    inf_alvo = root.find(f"{{*}}{tag_alvo}")
     signature = root.find("{*}Signature")
-    if inf_dps is None or signature is None:
+    if inf_alvo is None or signature is None:
         return False
 
     ds = f"{{{XMLDSIG_NS}}}"
@@ -88,14 +99,13 @@ def verificar_assinatura_dps(xml_assinado_bytes: bytes) -> bool:
     if signed_info is None or sig_val_elem is None or cert_elem is None:
         return False
 
-    # 1. Verificar DigestValue
     ref_elem = signed_info.find(ds + "Reference")
     digest_elem = ref_elem.find(ds + "DigestValue") if ref_elem is not None else None
     if digest_elem is None:
         return False
 
-    c14n_inf_dps = etree.tostring(inf_dps, method="c14n", exclusive=False, with_comments=False)
-    computed_digest = base64.b64encode(hashlib.sha256(c14n_inf_dps).digest()).decode("ascii")
+    c14n_alvo = etree.tostring(inf_alvo, method="c14n", exclusive=False, with_comments=False)
+    computed_digest = base64.b64encode(hashlib.sha256(c14n_alvo).digest()).decode("ascii")
     if computed_digest != digest_elem.text.strip():
         return False
 

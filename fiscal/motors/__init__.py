@@ -2,10 +2,14 @@ from .nfse import MotorNFSeSimulado
 from .nfe import MotorNFeSimulado, MotorNFeHomologacao
 from .nfce import MotorNFCeSimulado
 
+
 def resolver(tipo, ambiente='SIMULACAO', motor=None):
     if motor in ('NFSE_ADN', 'NFSE_ADN_HOM') or tipo in ('NFSE_ADN', 'NFSE_ADN_HOM'):
         from .nfse_adn import MotorNFSeADN
-        return MotorNFSeADN()
+        return MotorNFSeADN(ambiente=ambiente if ambiente in ('PRODUCAO', 'HOMOLOGACAO') else 'HOMOLOGACAO')
+    if motor in ('NFSE_NUVEM_FISCAL', 'NFSE_FOCUS_NFE') or tipo in ('NFSE_NUVEM_FISCAL', 'NFSE_FOCUS_NFE'):
+        from .nfse_gateway import MotorNFSeGateway
+        return MotorNFSeGateway(provedor=motor or tipo, ambiente=ambiente)
     if motor == 'NFSE_RPS_CONTINGENCIA' or tipo == 'NFSE_RPS_CONTINGENCIA':
         from fiscal.nfse.contingencia import MotorNFSeContingencia
         return MotorNFSeContingencia()
@@ -21,4 +25,3 @@ def resolver(tipo, ambiente='SIMULACAO', motor=None):
         from django.core.exceptions import ValidationError
         raise ValidationError('Produção fiscal não habilitada.')
     return {'NFSE': MotorNFSeSimulado, 'NFE': MotorNFeSimulado, 'NFCE': MotorNFCeSimulado}[tipo]()
-

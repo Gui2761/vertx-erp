@@ -23,9 +23,12 @@ from fiscal.dfe import (
     sincronizar_notas_recebidas,
 )
 from fiscal.motors.nfe import MotorNFeHomologacao, emitir_nfe_hub
+from fiscal.nfce.cert_vault import resolve_certificate_status
 from fiscal.nfce.contingencia import emitir_nfce_pdv_com_rtc, sincronizar_nfce_contingencia
 from fiscal.nfe.danfe import gerar_danfe_nfe_pdf
+from fiscal.nfse.config_vault import get_nfse_config
 from fiscal.nfse.contingencia import emitir_nfse_com_contingencia, sincronizar_nfse_contingencia
+from fiscal.nfse.service import cancelar_nfse_universal, consultar_nfse_universal, emitir_nfse_universal
 from fiscal.tributaria import REGIMES_TRANSICAO, gerar_nota_json_rtc
 
 
@@ -111,22 +114,66 @@ def fiscal_hub(request):
                     raise ValidationError('Cadastre ao menos um cliente/tomador antes de emitir NFS-e.')
                 val = _parse_decimal(request.POST.get('valor', '380.00'))
                 desc = (request.POST.get('descricao') or 'Serviço de Engenharia / Manutenção Técnica').strip()
-                contingencia_direta = request.POST.get('modo_nfse') == 'CONTINGENCIA_RPS'
+                modo_nfse = request.POST.get('modo_nfse', 'REAL_CONFIGURADO')
+                contingencia_direta = modo_nfse == 'CONTINGENCIA_RPS'
                 simular_falha = request.POST.get('simular_falha_adn') == '1'
-                res = emitir_nfse_com_contingencia(
-                    request.user,
-                    estab,
-                    cliente=cliente,
-                    codigo_servico=request.POST.get('codigo_servico', '010701'),
-                    municipio=request.POST.get('municipio') or getattr(getattr(estab, 'perfil_fiscal', None), 'municipio_ibge', '') or '',
-                    descricao=desc,
-                    valor=val,
-                    usar_contingencia_direta=contingencia_direta,
-                    simular_falha_adn=simular_falha,
-                    motivo_contingencia=request.POST.get('motivo_contingencia') or 'Indisponibilidade temporária ADN/SEFIN',
-                    regime_transicao=None if regime == 'SEM_RTC' else regime,
-                )
-                messages.success(request, f"NFS-e nº {res['documento'].numero} emitida em estado {res['status']}.")
+                aliq_raw = (request.POST.get('aliquota_iss') or '').strip()
+                aliq_dec = Decimal(aliq_raw.replace(',', '.')).quantize(Decimal('.01')) if aliq_raw else None
+                codigo_svc = (request.POST.get('codigo_servico') or '').strip()
+                mun_cod = (request.POST.get('municipio') or getattr(getattr(estab, 'perfil_fiscal', None), 'municipio_ibge', '') or '').strip()
+
+                if contingencia_direta or simular_falha:
+                    res = emitir_nfse_com_contingencia(
+                        request.user,
+                        estab,
+                        cliente=cliente,
+                        codigo_servico=codigo_svc or '010701',
+                        municipio=mun_cod,
+                        descricao=desc,
+                        valor=val,
+                        usar_contingencia_direta=contingencia_direta,
+                        simular_falha_adn=simular_falha,
+                        motivo_contingencia=request.POST.get('motivo_contingencia') or 'Indisponibilidade temporária ADN/SEFIN',
+                        regime_transicao=None if regime == 'SEM_RTC' else regime,
+                    )
+                    messages.success(request, f"NFS-e nº {res['documento'].numero} emitida em estado {res['status']}.")
+                else:
+                    try:
+                        res = emitir_nfse_universal(
+                            request.user,
+                            estab,
+                            cliente=cliente,
+                            codigo_servico=codigo_svc,
+                            municipio=mun_cod,
+                            descricao=desc,
+                            valor=val,
+                            aliquota_iss=aliq_dec,
+                            regime_transicao=None if regime == 'SEM_RTC' else regime,
+                        )
+                        messages.success(
+                            request,
+                            f"NFS-e nº {res['numero']} ({res['motor']}) · Status {res['status']} · Protocolo {res['protocolo'] or '-'}",
+                        )
+                    except (TimeoutError, ConnectionError) as net_exc:
+                        if modo_nfse == 'ADN_AUTO':
+                            res = emitir_nfse_com_contingencia(
+                                request.user,
+                                estab,
+                                cliente=cliente,
+                                codigo_servico=codigo_svc or '010701',
+                                municipio=mun_cod,
+                                descricao=desc,
+                                valor=val,
+                                usar_contingencia_direta=True,
+                                motivo_contingencia=f'Falha de conexão com provedor ({str(net_exc)[:120]})',
+                                regime_transicao=None if regime == 'SEM_RTC' else regime,
+                            )
+                            messages.warning(
+                                request,
+                                f"Provedor instável; NFS-e nº {res['documento'].numero} salva em Contingência RPS ({res['rps']}).",
+                            )
+                        else:
+                            raise ValidationError(f'Falha de rede com o provedor NFS-e: {net_exc}')
             elif acao == 'emitir_nfce':
                 val = _parse_decimal(request.POST.get('valor', '89.90'))
                 desc = (request.POST.get('descricao') or 'Venda Varejo / PDV').strip()
@@ -161,6 +208,16 @@ def fiscal_hub(request):
                 motor = MotorNFeHomologacao()
                 ret = motor.cancelar_documento(request.user, int(request.POST['documento_id']), request.POST.get('justificativa', ''))
                 messages.success(request, f"NF-e cancelada na SEFAZ · Protocolo {ret['protocolo']}.")
+            elif acao == 'consultar_nfse':
+                ret = consultar_nfse_universal(request.user, int(request.POST['documento_id']))
+                messages.success(request, f"NFS-e sincronizada · Status {ret.get('status')} · Nº {ret.get('numero_nfse') or '-'}.")
+            elif acao == 'cancelar_nfse':
+                ret = cancelar_nfse_universal(
+                    request.user,
+                    int(request.POST['documento_id']),
+                    request.POST.get('justificativa', ''),
+                )
+                messages.success(request, f"NFS-e cancelada · Protocolo {ret.get('protocolo')}.")
             return redirect('operacao:fiscal_hub')
         except ValidationError as exc:
             messages.error(request, '; '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
@@ -186,8 +243,13 @@ def fiscal_hub(request):
     nfce_contingencia = [d for d in docs if d.tipo == 'NFCE' and d.status == 'CONTINGENCIA']
     recebidas_count = m.NotaFiscalRecebida.objects.count()
 
+    estab_ativo = (estabs[0] if estabs else _default_estabelecimento())
+    org_atual = current_organization()
+    nfse_cfg = get_nfse_config(org_atual, filial=estab_ativo) if org_atual else {}
+    cert_info = resolve_certificate_status(org_atual) if org_atual else {}
+
     return render(request, 'fiscal/hub.html', {
-        'estabelecimentos': estabs or [_default_estabelecimento()],
+        'estabelecimentos': estabs or [estab_ativo],
         'clientes': clientes,
         'documentos': docs,
         'nfse_contingencia': nfse_contingencia,
@@ -198,6 +260,8 @@ def fiscal_hub(request):
         'valor_sim': str(sim_val),
         'preview_nota_json_pretty': json.dumps(preview_nota_json, indent=2, ensure_ascii=False),
         'can_cancel': allowed(request.user, 'fiscal_cancelar'),
+        'nfse_cfg': nfse_cfg,
+        'cert_info': cert_info,
     })
 
 

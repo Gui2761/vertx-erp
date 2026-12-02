@@ -20,3 +20,4 @@ audit_baseline.sqlite3
 *.log
 *.tmp
 scratch/
+/private/

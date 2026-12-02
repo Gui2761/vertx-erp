@@ -57,27 +57,29 @@ def construir_xml_dps(dados: DadosDPS) -> etree._Element:
     etree.SubElement(prest, "xNome").text = dados.prestador.razao_social[:150]
     reg_trib = etree.SubElement(prest, "regTrib")
     etree.SubElement(reg_trib, "opSimpNac").text = dados.prestador.opcao_simples.value
+    if dados.prestador.regime_especial:
+        etree.SubElement(reg_trib, "regEspTrib").text = str(dados.prestador.regime_especial)
 
     # Tomador do Serviço
     toma = etree.SubElement(inf_dps, "toma")
     doc_toma = re.sub(r'\D', '', dados.tomador.cnpj_cpf)
     if len(doc_toma) == 14:
         etree.SubElement(toma, "CNPJ").text = doc_toma
-    else:
-        etree.SubElement(toma, "CPF").text = doc_toma
+    elif doc_toma:
+        etree.SubElement(toma, "CPF").text = doc_toma.zfill(11)[:11]
     etree.SubElement(toma, "xNome").text = dados.tomador.razao_social_nome[:150]
 
-    if dados.tomador.endereco:
+    if dados.tomador.endereco and dados.tomador.endereco.municipio_ibge:
         end = etree.SubElement(toma, "end")
         end_nac = etree.SubElement(end, "endNac")
-        etree.SubElement(end_nac, "cMun").text = dados.tomador.endereco.municipio_ibge
-        etree.SubElement(end_nac, "CEP").text = re.sub(r'\D', '', dados.tomador.endereco.cep)
-        etree.SubElement(end, "xLgr").text = dados.tomador.endereco.logradouro[:125]
-        etree.SubElement(end, "nro").text = dados.tomador.endereco.numero[:10]
+        etree.SubElement(end_nac, "cMun").text = re.sub(r'\D', '', dados.tomador.endereco.municipio_ibge).zfill(7)[:7]
+        etree.SubElement(end_nac, "CEP").text = re.sub(r'\D', '', dados.tomador.endereco.cep or '').zfill(8)[:8]
+        etree.SubElement(end, "xLgr").text = (dados.tomador.endereco.logradouro or 'Não informado')[:125]
+        etree.SubElement(end, "nro").text = (dados.tomador.endereco.numero or 'S/N')[:10]
         if dados.tomador.endereco.complemento:
             etree.SubElement(end, "xCpl").text = dados.tomador.endereco.complemento[:60]
-        etree.SubElement(end, "xBairro").text = dados.tomador.endereco.bairro[:60]
-        etree.SubElement(end, "UF").text = dados.tomador.endereco.uf
+        etree.SubElement(end, "xBairro").text = (dados.tomador.endereco.bairro or 'Centro')[:60]
+        etree.SubElement(end, "UF").text = (dados.tomador.endereco.uf or '')[:2]
 
     if dados.tomador.telefone:
         etree.SubElement(toma, "fone").text = re.sub(r'\D', '', dados.tomador.telefone)[:11]
@@ -118,4 +120,59 @@ def construir_xml_dps(dados: DadosDPS) -> etree._Element:
 def dps_para_xml_bytes(dados: DadosDPS) -> bytes:
     """Gera os bytes XML brutos prontos para assinatura e validação."""
     element = construir_xml_dps(dados)
+    return etree.tostring(element, encoding="utf-8", xml_declaration=True, pretty_print=True)
+
+
+def construir_xml_cancelamento_nfse(
+    chave_acesso: str,
+    cnpj_autor: str,
+    ambiente: TipoAmbiente,
+    justificativa: str,
+    *,
+    codigo_motivo: str = "1",
+    n_seq: int = 1,
+    dh_evento: str | None = None,
+    ver_aplic: str = "VERTYX_1.0",
+) -> etree._Element:
+    """Monta XML `<pedRegEvento>` (evento `e101101`) para cancelamento oficial na Sefin Nacional."""
+    from datetime import datetime, timezone
+
+    chave = str(chave_acesso or "").strip()
+    if len(chave) < 40:
+        raise ValueError("Chave de acesso da NFS-e inválida para cancelamento.")
+    cnpj_limpo = re.sub(r"\D", "", str(cnpj_autor or "")).zfill(14)[:14]
+    motivo_txt = str(justificativa or "").strip()
+    if len(motivo_txt) < 15:
+        raise ValueError("Justificativa de cancelamento deve ter no mínimo 15 caracteres.")
+
+    id_ped_reg = f"PRE{chave}101101{int(n_seq):03d}"
+    dh = dh_evento or datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+    root = etree.Element("pedRegEvento", versao="1.00", nsmap={None: NAMESPACE_NFSE})
+    inf = etree.SubElement(root, "infPedReg", Id=id_ped_reg)
+    etree.SubElement(inf, "tpAmb").text = ambiente.value
+    etree.SubElement(inf, "verAplic").text = ver_aplic
+    etree.SubElement(inf, "dhEvento").text = dh
+    etree.SubElement(inf, "CNPJAutor").text = cnpj_limpo
+    etree.SubElement(inf, "chNFSe").text = chave
+    etree.SubElement(inf, "nPedRegEvento").text = f"{int(n_seq):03d}"
+
+    ev = etree.SubElement(inf, "e101101")
+    etree.SubElement(ev, "xDesc").text = "Cancelamento de NFS-e"
+    etree.SubElement(ev, "cMotivo").text = str(codigo_motivo or "1")
+    etree.SubElement(ev, "xMotivo").text = motivo_txt[:255]
+    return root
+
+
+def evento_cancelamento_para_xml_bytes(
+    chave_acesso: str,
+    cnpj_autor: str,
+    ambiente: TipoAmbiente,
+    justificativa: str,
+    **kwargs,
+) -> bytes:
+    """Serializa o pedido de cancelamento (`pedRegEvento`) em bytes UTF-8 para assinatura XMLDSig."""
+    element = construir_xml_cancelamento_nfse(
+        chave_acesso, cnpj_autor, ambiente, justificativa, **kwargs
+    )
     return etree.tostring(element, encoding="utf-8", xml_declaration=True, pretty_print=True)

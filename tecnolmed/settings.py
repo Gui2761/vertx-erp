@@ -227,3 +227,12 @@ EMAIL_HOST_USER = config("EMAIL_HOST_USER", default="")
 EMAIL_HOST_PASSWORD = config("EMAIL_HOST_PASSWORD", default="")
 DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="VERTYX ERP <vertyxsuporte@gmail.com>")
 EMAIL_TIMEOUT = config("EMAIL_TIMEOUT", default=10, cast=int)
+
+# Motor Universal de NFS-e (Padrão Nacional SEFIN/ADN + Gateways Multi-Município)
+import sys as _sys
+_RUNNING_TESTS = "test" in _sys.argv or "pytest" in _sys.modules
+FISCAL_NFSE_ADN_LIVE = config("FISCAL_NFSE_ADN_LIVE", default=not _RUNNING_TESTS, cast=bool)
+FISCAL_NFSE_GATEWAY_LIVE = config("FISCAL_NFSE_GATEWAY_LIVE", default=not _RUNNING_TESTS, cast=bool)
+NUVEM_FISCAL_CLIENT_ID = config("NUVEM_FISCAL_CLIENT_ID", default="")
+NUVEM_FISCAL_CLIENT_SECRET = config("NUVEM_FISCAL_CLIENT_SECRET", default="")
+FOCUS_NFE_TOKEN = config("FOCUS_NFE_TOKEN", default="")
