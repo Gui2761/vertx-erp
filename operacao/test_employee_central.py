@@ -361,6 +361,18 @@ class EmployeeConcurrencyTests(EmployeeFixture, TransactionTestCase):
 @skipUnless(connection.vendor == 'postgresql', 'Migration preservation requires PostgreSQL')
 class EmployeeMigrationTests(EmployeeFixture, TransactionTestCase):
     def test_additive_contact_migration_preserves_existing_person_and_links(self):
+        from platform_core.models import ERPCatalog
+        ERPCatalog.objects.get_or_create(
+            code='gestao-publica',
+            defaults={
+                'name': 'VERTYX Gestão Pública',
+                'description': 'Estrutura e gestão municipal.',
+                'active': True,
+                'operational': True,
+                'public_path': '/gestao-publica/',
+                'entry_path': '/gestao-publica/',
+            },
+        )
         self.setup_operations()
         user = self.users['TECNICO']; user.telefone = '82991112222'; user.email = 'migration@example.invalid'; user.save()
         executor = MigrationExecutor(connection)

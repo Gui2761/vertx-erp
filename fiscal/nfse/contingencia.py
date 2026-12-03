@@ -392,7 +392,7 @@ def sincronizar_nfse_contingencia(
 ) -> dict[str, Any]:
     """Transmite lote (ou documento único) de NFS-e emitidas em Contingência RPS para o ADN/SEFIN."""
     require(user, 'fiscal_emitir')
-    qs = m.DocumentoFiscal.objects.select_for_update().select_related('detalhesnfse', 'cliente', 'organization').filter(
+    qs = m.DocumentoFiscal.objects.select_for_update(of=('self',)).select_related('detalhesnfse', 'cliente', 'organization').filter(
         tipo='NFSE',
         status='CONTINGENCIA',
     )

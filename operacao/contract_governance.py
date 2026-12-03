@@ -507,7 +507,7 @@ def decidir_chamado_supervisor(user, chamado_id: int, acao: str, motivo: str = '
     if role not in ('SUPERVISOR_CONTRATO', 'ADMIN', 'GESTOR'):
         raise PermissionDenied('Apenas Supervisor do Contrato ou Gestor autorizado pode tomar decisão contratual.')
 
-    chamado = Chamado.objects.select_for_update().select_related('contrato', 'unidade').get(pk=chamado_id)
+    chamado = Chamado.objects.select_for_update(of=('self',)).select_related('contrato', 'unidade').get(pk=chamado_id)
     if role == 'SUPERVISOR_CONTRATO':
         autorizar_contrato_e_unidade(user, chamado.contrato_id, chamado.unidade_id)
 
@@ -598,7 +598,7 @@ def despachar_assistencia(
     from ordens import services as os_services
 
     lock_planning()
-    chamado = Chamado.objects.select_for_update().select_related('contrato', 'unidade', 'equipamento', 'cliente').get(pk=chamado_id)
+    chamado = Chamado.objects.select_for_update(of=('self',)).select_related('contrato', 'unidade', 'equipamento', 'cliente').get(pk=chamado_id)
     if chamado.ordem_id:
         return chamado.ordem
     if chamado.status not in ('APROVADO_CONTRATO', 'ABERTO', 'TRIAGEM', 'AG_AGENDAMENTO', 'AGENDADO'):
@@ -683,7 +683,7 @@ def aceitar_unidade(
     if role not in ('DIRETOR_HOSPITAL', 'GERENTE_UBS', 'SUPERVISOR_CONTRATO', 'ADMIN', 'GESTOR'):
         raise PermissionDenied('Apenas Diretor do Hospital, Gerente da UBS ou Supervisor autorizado pode efetuar o aceite da unidade.')
 
-    chamado = Chamado.objects.select_for_update().select_related('ordem', 'contrato', 'unidade').get(pk=chamado_id)
+    chamado = Chamado.objects.select_for_update(of=('self',)).select_related('ordem', 'contrato', 'unidade').get(pk=chamado_id)
     if role in CONTRACTING_ROLES:
         autorizar_contrato_e_unidade(user, chamado.contrato_id, chamado.unidade_id)
 
@@ -836,7 +836,7 @@ def revogar_vinculo_contrato(user, vinculo_id: int, motivo: str = 'Substituiçã
     """Revogação imediata de acesso de usuário substituído no contrato."""
     from gestao.permissions import require
     require(user, 'contrato_escopo_gerenciar')
-    vinculo = VinculoUsuarioContrato.objects.select_for_update().select_related('contrato').get(pk=vinculo_id)
+    vinculo = VinculoUsuarioContrato.objects.select_for_update(of=('self',)).select_related('contrato').get(pk=vinculo_id)
     if effective_role(user) == 'SUPERVISOR_CONTRATO' and vinculo.contrato_id not in allowed_contract_ids(user):
         raise PermissionDenied('Sem permissão para revogar vínculos de outro contrato.')
 
@@ -950,7 +950,7 @@ def indicadores_secretario(user, contrato_id: int | None = None) -> dict[str, An
 @transaction.atomic
 def autorizar_os_contratante(user, chamado_id: int, *, observacao: str = ''):
     """Permite que perfil autorizado do contrato autorize OS em Aguardando autorização / Aberta."""
-    chamado = Chamado.objects.select_for_update().select_related('ordem', 'contrato', 'unidade').get(pk=chamado_id)
+    chamado = Chamado.objects.select_for_update(of=('self',)).select_related('ordem', 'contrato', 'unidade').get(pk=chamado_id)
     if not chamado.ordem_id:
         raise ValidationError('Ainda não há Ordem de Serviço vinculada a este chamado.')
     if not scoped_calls(user).filter(pk=chamado.pk).exists():

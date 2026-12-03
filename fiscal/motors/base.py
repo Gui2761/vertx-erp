@@ -17,7 +17,7 @@ class MotorSimulado:
 
     def emitir(self, solicitacao):
         with transaction.atomic():
-            req = SolicitacaoFiscal.objects.select_for_update().select_related('documento').get(pk=solicitacao.pk)
+            req = SolicitacaoFiscal.objects.select_for_update(of=('self',)).select_related('documento').get(pk=solicitacao.pk)
             self.validar(req.documento)
             if req.resultado_simulado:
                 return req.resultado_simulado

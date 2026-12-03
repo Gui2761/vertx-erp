@@ -170,7 +170,7 @@ def solicitar(user, doc_id, request_id, *, operacao='EMITIR', motivo='', cenario
 def processar(user, request_pk):
     # A persisted lease avoids double transmission without holding DB locks over transport.
     with transaction.atomic():
-        req = m.SolicitacaoFiscal.objects.select_for_update().select_related('documento').get(pk=request_pk)
+        req = m.SolicitacaoFiscal.objects.select_for_update(of=('self',)).select_related('documento').get(pk=request_pk)
         permissao(user, 'fiscal_cancelar' if req.operacao == 'CANCELAR' else 'fiscal_emitir')
         doc = req.documento
         configuracao_valida(doc.configuracao_fiscal, doc.serie_fiscal, doc.credencial_fiscal, doc.regra_fiscal)

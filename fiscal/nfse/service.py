@@ -715,7 +715,7 @@ def confirmar_e_transmitir_nfse(
 
     # Proteção contra duplo clique / reenvio: consulta remota antes de tentar emitir novamente
     with transaction.atomic():
-        doc = m.DocumentoFiscal.objects.select_for_update().select_related('configuracao_fiscal', 'detalhesnfse', 'serie_fiscal').get(
+        doc = m.DocumentoFiscal.objects.select_for_update(of=('self',)).select_related('configuracao_fiscal', 'detalhesnfse', 'serie_fiscal').get(
             pk=documento_id, organization=org, tipo='NFSE'
         )
         if doc.status == 'AUTORIZADA':
@@ -1136,7 +1136,7 @@ def emitir_nfse_universal(
 @transaction.atomic
 def consultar_nfse_universal(user, documento_id: int, *, cliente_gateway=None, cliente_adn=None) -> dict[str, Any]:
     require(user, 'fiscal_consultar')
-    doc = m.DocumentoFiscal.objects.select_for_update().select_related('configuracao_fiscal', 'detalhesnfse').get(
+    doc = m.DocumentoFiscal.objects.select_for_update(of=('self',)).select_related('configuracao_fiscal', 'detalhesnfse').get(
         pk=documento_id, tipo='NFSE'
     )
     motor_slug = (doc.configuracao_fiscal.motor if doc.configuracao_fiscal else '') or (doc.snapshot_fiscal or {}).get('motor_nfse') or 'NFSE_ADN'
@@ -1164,7 +1164,7 @@ def cancelar_nfse_universal(
     certificado=None,
 ) -> dict[str, Any]:
     require(user, 'fiscal_cancelar')
-    doc = m.DocumentoFiscal.objects.select_for_update().select_related('configuracao_fiscal', 'detalhesnfse').get(
+    doc = m.DocumentoFiscal.objects.select_for_update(of=('self',)).select_related('configuracao_fiscal', 'detalhesnfse').get(
         pk=documento_id, tipo='NFSE'
     )
     if doc.status != 'AUTORIZADA':
@@ -1240,13 +1240,13 @@ def substituir_nfse_universal(
 
     org = current_organization()
     with transaction.atomic():
-        original = m.DocumentoFiscal.objects.select_for_update().select_related('detalhesnfse').get(
+        original = m.DocumentoFiscal.objects.select_for_update(of=('self',)).select_related('detalhesnfse').get(
             pk=doc_original_id, organization=org, tipo='NFSE'
         )
         if original.status != 'AUTORIZADA':
             raise ValidationError('Apenas NFS-e AUTORIZADA pode ser substituída.')
 
-        substituta = m.DocumentoFiscal.objects.select_for_update().select_related('detalhesnfse').get(
+        substituta = m.DocumentoFiscal.objects.select_for_update(of=('self',)).select_related('detalhesnfse').get(
             pk=doc_substituta_id, organization=org, tipo='NFSE'
         )
         if substituta.status != 'RASCUNHO':
@@ -1268,7 +1268,7 @@ def substituir_nfse_universal(
     )
 
     with transaction.atomic():
-        original = m.DocumentoFiscal.objects.select_for_update().select_related('detalhesnfse').get(
+        original = m.DocumentoFiscal.objects.select_for_update(of=('self',)).select_related('detalhesnfse').get(
             pk=doc_original_id, organization=org, tipo='NFSE'
         )
         old_orig = original.status

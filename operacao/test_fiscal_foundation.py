@@ -315,8 +315,20 @@ class FiscalConcurrencyTests(FiscalData,TransactionTestCase):
 class FiscalMigrationPreservationTests(CommerceData,TransactionTestCase):
     def test_0019_preserves_every_old_column_and_legacy_fiscal_document(self):
         from django.db.migrations.executor import MigrationExecutor
+        from platform_core.models import ERPCatalog
         self.assertTrue(connection.settings_dict['NAME'].startswith('test_'))
         self.assertEqual(connection.settings_dict['HOST'],'127.0.0.1')
+        ERPCatalog.objects.get_or_create(
+            code='gestao-publica',
+            defaults={
+                'name': 'VERTYX Gestão Pública',
+                'description': 'Estrutura e gestão municipal.',
+                'active': True,
+                'operational': True,
+                'public_path': '/gestao-publica/',
+                'entry_path': '/gestao-publica/',
+            },
+        )
         executor=MigrationExecutor(connection)
         self.setup_commerce()
         with tenant_context(self.a):
