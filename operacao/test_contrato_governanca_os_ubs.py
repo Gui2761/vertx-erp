@@ -414,3 +414,20 @@ class ContratoGovernancaOSUbsTests(TestCase):
 
         self._login(self.gerente_ubs)
         self.assertEqual(self.client.get(reverse('operacao:contrato_chamado_detalhe', args=[ch_ubs1.pk])).status_code, 404)
+
+    def test_login_e_home_redirecionam_perfis_contratantes_para_portal_e_admin_ve_atalhos(self):
+        # Secretário vai ao Dashboard SLA; Supervisor/Diretor/Gerente UBS vão ao Portal Contratual
+        self._login(self.secretario)
+        r_sec = self.client.get('/vertyx/')
+        self.assertRedirects(r_sec, reverse('operacao:contrato_dashboard'), fetch_redirect_response=False)
+
+        for usr in (self.supervisor, self.diretor_hosp, self.gerente_ubs):
+            self._login(usr)
+            r_home = self.client.get('/vertyx/')
+            self.assertRedirects(r_home, reverse('operacao:contrato_portal'), fetch_redirect_response=False)
+
+        # Admin vê atalhos de Portal Contratual e Acessos ao Contrato no menu operacional
+        self._login(self.admin)
+        r_portal_admin = self.client.get(reverse('operacao:contrato_portal'))
+        self.assertEqual(r_portal_admin.status_code, 200)
+        self.assertContains(r_portal_admin, '/contrato-portal/acessos/')

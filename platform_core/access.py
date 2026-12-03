@@ -23,11 +23,11 @@ def membership_for(user, organization=None):
     return m
 
 
-def has_erp_access(user, organization=None, code='assistencia'):
+def _user_org_shared_erps(user, organization=None):
     organization = organization or current_organization()
     membership = membership_for(user, organization)
     if membership is None:
-        return False
+        return None, set()
     cache = _org_req_cache(membership.organization)
     if cache is not None:
         org_erps = cache.get(('org_erps',))
@@ -47,8 +47,42 @@ def has_erp_access(user, organization=None, code='assistencia'):
                 ).values_list('erp__code', flat=True)
             )
             cache[mem_key] = mem_erps
-        return code in org_erps and code in mem_erps
-    return OrganizationERP.objects.filter(organization=membership.organization, erp__code=code, erp__active=True, enabled=True).exists() and MembershipERP.objects.filter(membership=membership, erp__code=code, erp__active=True, enabled=True).exists()
+        return membership, (org_erps & mem_erps)
+    org_erps = set(
+        OrganizationERP.objects.filter(
+            organization=membership.organization, erp__active=True, enabled=True
+        ).values_list('erp__code', flat=True)
+    )
+    mem_erps = set(
+        MembershipERP.objects.filter(
+            membership=membership, erp__active=True, enabled=True
+        ).values_list('erp__code', flat=True)
+    )
+    return membership, (org_erps & mem_erps)
+
+
+def has_erp_access(user, organization=None, code='assistencia'):
+    membership, shared = _user_org_shared_erps(user, organization)
+    return membership is not None and code in shared
+
+
+def resolve_fiscal_erp_code(user, organization=None):
+    """Retorna o código ERP empresarial compartilhado para rotas /fiscal/* ou None."""
+    membership, shared = _user_org_shared_erps(user, organization)
+    if membership is None:
+        return None
+    business_erps = shared - {'gestao-publica'}
+    if not business_erps:
+        return None
+    if 'assistencia' in business_erps:
+        return 'assistencia'
+    if 'comercio-pdv' in business_erps:
+        return 'comercio-pdv'
+    return sorted(business_erps)[0]
+
+
+def has_fiscal_erp_access(user, organization=None):
+    return resolve_fiscal_erp_code(user, organization) is not None
 
 
 PRODUCT_ROUTE_PREFIXES = (

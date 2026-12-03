@@ -394,7 +394,7 @@ def transicionar_status(
 
     if exigir_observacao and not obs_clean:
         raise ValidationError('Informe as observações desta alteração de status.')
-    if old_status in STATUS_ENCERRADOS_OS and target != Status.ABERTA:
+    if old_status in STATUS_ENCERRADOS_OS and target != Status.ABERTA and old_status not in TRANSITION_RULES.get(target, ()):
         raise ValidationError('OS encerrada não aceita alteração de status; utilize a reabertura auditada.')
 
     if target == Status.CANCELADA:

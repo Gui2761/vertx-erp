@@ -115,7 +115,15 @@ class LoginView(auth_views.LoginView):
                 from platform_core.access import has_erp_access
                 if has_erp_access(self.request.user, membership.organization, code=product):
                     return str(reverse_lazy('operacao:tecnico'))
-            if product == 'assistencia' and membership.role in {'ADMIN', 'GESTOR'}:
+            if product == 'assistencia' and membership.role == 'SECRETARIO_SAUDE':
+                from platform_core.access import has_erp_access
+                if has_erp_access(self.request.user, membership.organization, code=product):
+                    return str(reverse_lazy('operacao:contrato_dashboard'))
+            if product == 'assistencia' and membership.role in {'SUPERVISOR_CONTRATO', 'DIRETOR_HOSPITAL', 'GERENTE_UBS'}:
+                from platform_core.access import has_erp_access
+                if has_erp_access(self.request.user, membership.organization, code=product):
+                    return str(reverse_lazy('operacao:contrato_portal'))
+            if product == 'assistencia' and membership.role in {'ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA'}:
                 return '/assistencia/'
             if product == 'assistencia':
                 from platform_core.context import tenant_context

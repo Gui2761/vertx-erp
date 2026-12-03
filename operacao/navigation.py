@@ -87,11 +87,20 @@ def _menu_uncached(request):
         return {'can_operational_panel':panel_access,'executive_navigation':[{'title':'ASSISTÊNCIA','links':links}]}
     if membership and membership.role in ['CONTABILIDADE', 'FINANCEIRO'] and not (match and match.app_name=='platform_core'):
         contabil_links = [
-            {'label': 'Dashboard Fiscal', 'url': '/fiscal/carteira/', 'icon': 'chart'},
-            {'label': 'Clientes & CNPJs', 'url': '/fiscal/carteira/clientes/', 'icon': 'users'},
-            {'label': 'Central de Pendências', 'url': '/fiscal/carteira/pendencias/', 'icon': 'document'},
-            {'label': 'Certidões & Obrigações', 'url': '/fiscal/carteira/obrigacoes/', 'icon': 'calendar'},
+            {'label': 'Painel Fiscal (NFS-e)', 'url': '/fiscal/nfse/', 'icon': 'speedometer2'},
+            {'label': 'Nova NFS-e', 'url': '/fiscal/nfse/nova/', 'icon': 'file-earmark-plus'},
+            {'label': 'Emissão Simplificada', 'url': '/fiscal/nfse/simplificada/', 'icon': 'lightning-charge'},
+            {'label': 'Faturamento de Contratos', 'url': '/fiscal/nfse/contratos/', 'icon': 'file-earmark-text'},
+            {'label': 'Notas Emitidas', 'url': '/fiscal/nfse/notas/?status=AUTORIZADA', 'icon': 'check-circle'},
+            {'label': 'Rascunhos', 'url': '/fiscal/nfse/notas/?status=RASCUNHO', 'icon': 'pencil-square'},
+            {'label': 'Notas Rejeitadas', 'url': '/fiscal/nfse/notas/?status=REJEITADA', 'icon': 'exclamation-triangle'},
+            {'label': 'Notas Canceladas', 'url': '/fiscal/nfse/notas/?status=CANCELADA', 'icon': 'x-circle'},
+            {'label': 'Modelos de Emissão', 'url': '/fiscal/nfse/modelos/', 'icon': 'files'},
+            {'label': 'Configurações Tributárias', 'url': '/fiscal/nfse/tributacao/', 'icon': 'percent'},
+            {'label': 'Exportação Contábil', 'url': '/fiscal/nfse/contabilidade/', 'icon': 'download'},
+            {'label': 'Integrações Fiscais', 'url': '/fiscal/configuracao/', 'icon': 'sliders'},
             {'label': 'Central Fiscal (NF-e / NFC-e)', 'url': '/fiscal/hub/', 'icon': 'document'},
+            {'label': 'VERTYX Contábil (Carteira)', 'url': '/fiscal/carteira/', 'icon': 'briefcase'},
         ]
         fin_links = [
             {'label': 'Dashboard Financeiro', 'url': '/financeiro/', 'icon': 'bank'},
@@ -99,8 +108,9 @@ def _menu_uncached(request):
             {'label': 'Contas a pagar', 'url': '/financeiro/lancamentos/?tipo=PAGAR', 'icon': 'arrows'},
         ]
         nav = []
-        if module_enabled('fiscal'):
-            nav.append({'title': 'Contábil & Fiscal', 'links': contabil_links})
+        from platform_core.modules import fiscal_module_enabled
+        if fiscal_module_enabled(request.user, getattr(request, 'organization', None)):
+            nav.append({'title': 'Fiscal & Contábil', 'links': contabil_links})
         if module_enabled('financeiro'):
             nav.append({'title': 'Financeiro', 'links': fin_links})
         return {'can_operational_panel': False, 'executive_navigation': nav, 'administrative_navigation': True}
@@ -135,14 +145,15 @@ def _menu_uncached(request):
         return {'can_operational_panel':panel_access}
     groups=[
         ('INÍCIO',[('Painel Geral','/assistencia/','grid'),('Gestão Executiva (DRE)','/gestao/executiva/','chart')]),
-        ('ASSISTÊNCIA',[('Ordens de Serviço','/ordens/','clipboard2-pulse'),('Chamados Técnicos','/chamados/','telephone'),('Preventivas','/preventivas/','calendar-check'),('Planejamento','/planejamento/','calendar3')]),
+        ('ASSISTÊNCIA',[('Ordens de Serviço','/ordens/','clipboard2-pulse'),('Chamados Técnicos','/chamados/','telephone'),('Portal Contratual (UBS/Contratos)','/contrato-portal/','telephone'),('Dashboard SLA Contratos','/contrato-portal/dashboard/','chart'),('Acessos ao Contrato & Unidades','/contrato-portal/acessos/','person-check'),('Preventivas','/preventivas/','calendar-check'),('Planejamento','/planejamento/','calendar3')]),
         ('COMERCIAL',[('Vendas e loja','/vendas/','bag'),('Orçamentos & Atacado','/orcamentos/','file-earmark-ruled'),('Contratos & Licitações','/contratos/','file-earmark-text'),('Market & Pricing','/comercial/pricing/','bar-chart'),('VERTYX Licita (PNCP)','/comercial/licita/','file-earmark-ruled')]),
         ('ESTOQUE',[('Painel do estoque','/estoque/painel/','box-seam'),('Produtos e Peças','/estoque/','box-seam'),('Movimentações & Lotes','/estoque/movimentar/','arrow-left-right'),('Depósitos & Inventário','/depositos/','buildings')]),
         ('COMPRAS',[('Compras e Pedidos','/compras/','cart'),('Cotações','/compras/?cotacoes=1','chat-square-text'),('Fornecedores','/estoque/fornecedores/','person-vcard')]),
-        ('FINANCEIRO',[('Dashboard','/financeiro/','cash-stack'),('VERTYX Contábil (Carteira)','/fiscal/carteira/','file-earmark-check'),('Clientes & CNPJs Fiscais','/fiscal/carteira/clientes/','person-vcard'),('Pendências Contábeis','/fiscal/carteira/pendencias/','list-check'),('Certidões & Obrigações','/fiscal/carteira/obrigacoes/','calendar-check'),('Maquinetas & Taxas','/financeiro/maquinetas/','credit-card'),('Contas a receber','/financeiro/lancamentos/?tipo=RECEBER','arrow-down-circle'),('Contas a pagar','/financeiro/lancamentos/?tipo=PAGAR','arrow-up-circle'),('Bancos e Caixas','/bancos/','bank'),('Movimentações & Conciliação','/financeiro/movimentacoes/','arrows'),('Central Fiscal (NFC-e / NF-e)','/fiscal/hub/','file-earmark-check'),('Configuração Fiscal (CSC)','/fiscal/configuracao/','shield-check')]),
+        ('FINANCEIRO',[('Dashboard','/financeiro/','cash-stack'),('Maquinetas & Taxas','/financeiro/maquinetas/','credit-card'),('Contas a receber','/financeiro/lancamentos/?tipo=RECEBER','arrow-down-circle'),('Contas a pagar','/financeiro/lancamentos/?tipo=PAGAR','arrow-up-circle'),('Bancos e Caixas','/bancos/','bank'),('Movimentações & Conciliação','/financeiro/movimentacoes/','arrows')]),
+        ('FISCAL',[('Painel fiscal','/fiscal/nfse/','speedometer2'),('Nova NFS-e','/fiscal/nfse/nova/','file-earmark-plus'),('Emissão simplificada','/fiscal/nfse/simplificada/','lightning-charge'),('Faturamento de contratos','/fiscal/nfse/contratos/','file-earmark-text'),('Notas emitidas','/fiscal/nfse/notas/?status=AUTORIZADA','check-circle'),('Rascunhos','/fiscal/nfse/notas/?status=RASCUNHO','pencil-square'),('Notas rejeitadas','/fiscal/nfse/notas/?status=REJEITADA','exclamation-triangle'),('Notas canceladas','/fiscal/nfse/notas/?status=CANCELADA','x-circle'),('Modelos de emissão','/fiscal/nfse/modelos/','files'),('Configurações tributárias','/fiscal/nfse/tributacao/','percent'),('Integrações fiscais','/fiscal/configuracao/','sliders'),('Exportação contábil','/fiscal/nfse/contabilidade/','download'),('Central Fiscal (NF-e / NFC-e)','/fiscal/hub/','file-earmark-check'),('VERTYX Contábil (Carteira)','/fiscal/carteira/','briefcase')]),
         ('CADASTROS',[('Clientes e Unidades','/clientes/','people'),('Equipamentos','/equipamentos/','heart-pulse'),('Técnicos','/contas/tecnicos/','person-gear'),('Carga em massa (Excel)','/integracoes/migracao/','stock')]),
         ('RELATÓRIOS',[('Relatórios','/relatorios/','bar-chart'),('Gestão Executiva','/gestao/executiva/','chart')]),
-        ('CONFIGURAÇÕES',[('Configurações','/configuracoes/','gear'),('Maquinetas & Cartões','/financeiro/maquinetas/','credit-card'),('Configuração Fiscal (CSC)','/fiscal/configuracao/','shield-check'),('Usuários','/contas/usuarios/','person-check'),('Minha Assinatura','/vertyx/empresa/plano/','bookmark-check'),('Notificações','/notificacoes/','bell')])]
+        ('CONFIGURAÇÕES',[('Configurações','/configuracoes/','gear'),('Maquinetas & Cartões','/financeiro/maquinetas/','credit-card'),('Usuários','/contas/usuarios/','person-check'),('Minha Assinatura','/vertyx/empresa/plano/','bookmark-check'),('Notificações','/notificacoes/','bell')])]
     if panel_access:
         groups[0][1].insert(1,('Painel de TV (Operações)','/painel-operacional/','grid'))
     pdv_links=[('Terminal do PDV','/pdv/','cart'),('Gestão de Caixas','/pdv/?gestao=1','bank'),('Histórico de Vendas','/pdv/historico/','document'),('Maquinetas de Cartão','/financeiro/maquinetas/','credit-card')]
@@ -150,6 +161,7 @@ def _menu_uncached(request):
     by_title=dict(groups)
     groups=[
         ('Financeiro',by_title['FINANCEIRO']),
+        ('Fiscal',by_title['FISCAL']),
         ('PDV',pdv_links),
         ('Vendas',by_title['COMERCIAL']),
         ('Estoque',by_title['ESTOQUE']),
@@ -201,7 +213,12 @@ def _menu_uncached(request):
                         _nav_cache[url] = False
                         return False
         if org and required:
-            if any(not product_module_enabled(request.user, 'assistencia', code, org) for code in required):
+            if clean_path.startswith('/fiscal/'):
+                from platform_core.modules import fiscal_module_enabled
+                if not fiscal_module_enabled(request.user, org):
+                    _nav_cache[url] = False
+                    return False
+            elif any(not product_module_enabled(request.user, 'assistencia', code, org) for code in required):
                 _nav_cache[url] = False
                 return False
         res = module_enabled(module_for_path(clean_path))

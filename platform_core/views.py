@@ -12,6 +12,14 @@ def home(request):
         from .access import has_erp_access
         if has_erp_access(request.user, request.organization):
             return redirect('operacao:tecnico')
+    if request.membership and request.membership.role == 'SECRETARIO_SAUDE' and not request.GET.get('organizacoes'):
+        from .access import has_erp_access
+        if has_erp_access(request.user, request.organization):
+            return redirect('operacao:contrato_dashboard')
+    if request.membership and request.membership.role in {'SUPERVISOR_CONTRATO', 'DIRETOR_HOSPITAL', 'GERENTE_UBS'} and not request.GET.get('organizacoes'):
+        from .access import has_erp_access
+        if has_erp_access(request.user, request.organization):
+            return redirect('operacao:contrato_portal')
     if request.membership and request.membership.role in ['VENDEDOR','PDV'] and not request.GET.get('organizacoes'):
         from .access import has_erp_access
         if has_erp_access(request.user, request.organization):
@@ -48,6 +56,10 @@ def home(request):
                         url, label = '/painel-operacional/', 'Abrir painel operacional'
                     else:
                         url, label = '/planejamento/', 'Abrir planejamento'
+                elif role == 'SECRETARIO_SAUDE':
+                    url, label = '/contrato-portal/dashboard/', 'Abrir Dashboard Gerencial do Contrato'
+                elif role in {'SUPERVISOR_CONTRATO', 'DIRETOR_HOSPITAL', 'GERENTE_UBS'}:
+                    url, label = '/contrato-portal/', 'Acessar Portal Contratual (UBS/Hospitais)'
                 else:
                     url, label = '/assistencia/', 'Entrar no ERP Assistência'
                 erps.append({'name': 'VERTYX Assistência Técnica', 'description': erp.description, 'url': url, 'label': label, 'enabled': bool(url)})

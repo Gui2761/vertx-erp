@@ -1,7 +1,7 @@
 """One module/capability policy for routes and services; legacy defaults preserved."""
 from django.core.exceptions import PermissionDenied
 from django.db.models.signals import post_save, post_delete
-from .access import membership_for, has_erp_access, _org_req_cache
+from .access import membership_for, has_erp_access, has_fiscal_erp_access, resolve_fiscal_erp_code, _org_req_cache
 from .context import current_organization, clear_org_cache
 from .models import (
     ERPProductModule, ItemContratoSaaS, ModuloOrganizacao,
@@ -450,12 +450,48 @@ def _product_module_enabled_uncached(user, erp_code, module_code, organization):
         return False
     return True if module_code not in mod_map else mod_map[module_code]
 
+def fiscal_module_enabled(user, organization=None, erp_code=None):
+    """Autoriza o núcleo fiscal compartilhado VERTYX para qualquer ERP empresarial contratado."""
+    organization = organization or current_organization()
+    erp_code = erp_code or resolve_fiscal_erp_code(user, organization)
+    if not erp_code:
+        return False
+    if erp_code == 'assistencia':
+        return product_module_enabled(user, 'assistencia', 'fiscal', organization)
+    from .saas_models import AjusteModuloSaaS
+    override = platform_module_override(organization, 'fiscal')
+    if override == AjusteModuloSaaS.Modo.DENY:
+        return False
+    mod_map = _cached_modulo_org_map(organization)
+    if mod_map.get('fiscal') is False:
+        return False
+    if override == AjusteModuloSaaS.Modo.ALLOW:
+        return True
+    active_items = _cached_active_contract_lines(organization, erp_code)
+    if len(active_items) > 1:
+        return False
+    if active_items:
+        snap = set(active_items[0].modulos_snapshot or ())
+        return bool(snap & {'fiscal', 'fiscal_varejo'})
+    return module_enabled('fiscal')
+
+
 def has_capability(user, code, roles=None):
     organization = current_organization()
     membership = membership_for(user, organization)
-    if membership is None or not has_erp_access(user, organization):
+    if membership is None:
         return False
-    if code.startswith('fiscal_') and membership.role not in {'ADMIN', 'GESTOR', 'FINANCEIRO', 'CONTABILIDADE'}:
+    if code.startswith('fiscal_'):
+        if membership.role not in {'ADMIN', 'GESTOR', 'FINANCEIRO', 'CONTABILIDADE'}:
+            return False
+        if not has_fiscal_erp_access(user, organization) or not fiscal_module_enabled(user, organization):
+            return False
+        perm_map = _cached_perm_membership_map(organization, membership)
+        if code in perm_map:
+            return perm_map[code]
+        _, defaults = CAPABILITIES.get(code, ('fiscal', ('ADMIN', 'GESTOR')))
+        return membership.role in defaults
+    if not has_erp_access(user, organization):
         return False
     if code=='pdv':
         return has_capability(user,'operar_pdv')
