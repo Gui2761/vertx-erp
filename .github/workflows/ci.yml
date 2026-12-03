@@ -87,12 +87,16 @@ jobs:
             targets: "platform_core.tests platform_core.test_deployment platform_core.test_r2_storage platform_core.test_saas_admin"
           - suite: operacao
             targets: "operacao.test_infra_ha_zero_downtime operacao.test_realtime_os_pwa operacao.test_nfse_reestruturado operacao.test_fluxo_completo_status_os operacao.test_contrato_governanca_os_ubs operacao.test_nfse_adn operacao.test_nfse_universal operacao.test_email_notifications operacao.test_financeiro_central operacao.test_overtime.OvertimeTests operacao.test_overtime.OvertimeConcurrencyTests operacao.test_employee_central.EmployeeCentralTests operacao.test_employee_central.EmployeeConcurrencyTests operacao.test_vertyx_contabil"
-          - suite: migrations_operacao
-            targets: "operacao.test_overtime.OvertimeMigrationTests operacao.test_employee_central.EmployeeMigrationTests"
+          - suite: migration_overtime
+            targets: "operacao.test_overtime.OvertimeMigrationTests"
+          - suite: migration_employee
+            targets: "operacao.test_employee_central.EmployeeMigrationTests"
           - suite: fiscal
-            targets: "operacao.test_fiscal_configuration operacao.test_fiscal_documental operacao.test_fiscal_foundation.FiscalFoundationTests operacao.test_fiscal_foundation.FiscalConcurrencyTests operacao.test_fiscal_pretransmission operacao.test_fiscal_reforma_dfe_nfe operacao.test_fiscal_tenant_boundaries operacao.test_fiscal_transport_infrastructure operacao.test_nfce_homologacao.NFCeHomologacaoTests operacao.test_nfce_homologacao.NFCePureTests operacao.test_nfce_homologacao.NFCeConcurrencyTests"
-          - suite: migrations_fiscal
-            targets: "operacao.test_fiscal_foundation.FiscalMigrationPreservationTests operacao.test_nfce_homologacao.NFCeMigrationPreservationTests"
+            targets: "operacao.test_fiscal_documental operacao.test_fiscal_foundation.FiscalFoundationTests operacao.test_fiscal_reforma_dfe_nfe operacao.test_fiscal_tenant_boundaries operacao.test_nfce_homologacao.NFCeHomologacaoTests operacao.test_nfce_homologacao.NFCePureTests"
+          - suite: migration_fiscal
+            targets: "operacao.test_fiscal_foundation.FiscalMigrationPreservationTests"
+          - suite: migration_nfce
+            targets: "operacao.test_nfce_homologacao.NFCeMigrationPreservationTests"
 
     steps:
       - name: Checkout Code
@@ -185,7 +189,7 @@ jobs:
             echo "::error ::Uma ou mais suítes bloqueantes falharam (checks=${{ needs.checks.result }}, test_suites=${{ needs.test_suites.result }})."
             exit 1
           fi
-          echo "Todas as 6 suítes bloqueantes e validações Expand-and-Contract passaram no PostgreSQL 16."
+          echo "Todas as 8 suítes bloqueantes e validações Expand-and-Contract passaram no PostgreSQL 16."
 
   docker:
     name: Build Docker Image

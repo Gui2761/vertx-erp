@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from asgiref.sync import sync_to_async
 from django.core.cache import cache
+from django.db import connections
 from django.test import TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -228,26 +229,29 @@ class RealtimeOSPwaEndToEndTests(TransactionTestCase):
 
             # 2) Fluxo completo: UBS abre -> Supervisor aprova -> Gerente Assistência despacha OS para Técnico 1
             def execute_workflow():
-                with tenant_context(self.org_a):
-                    chamado = abrir_chamado_unidade(
-                        self.gerente_ubs1,
-                        contrato_id=self.contrato1.pk,
-                        unidade_id=self.ubs1.pk,
-                        titulo='Bomba de infusão com alarme crítico',
-                        descricao='Sem energização na ala B',
-                        equipamento_id=self.eq1.pk,
-                        prioridade='URGENTE',
-                    )
-                    decidir_chamado_supervisor(self.supervisor, chamado.pk, 'aprovar')
-                    t0 = time.perf_counter()
-                    ordem = despachar_assistencia(
-                        self.gerente,
-                        chamado.pk,
-                        tecnico_id=self.tec1.pk,
-                        agendada_para=timezone.now() + timezone.timedelta(minutes=30),
-                        agendada_ate=timezone.now() + timezone.timedelta(minutes=90),
-                    )
-                    return chamado.pk, ordem, t0
+                try:
+                    with tenant_context(self.org_a):
+                        chamado = abrir_chamado_unidade(
+                            self.gerente_ubs1,
+                            contrato_id=self.contrato1.pk,
+                            unidade_id=self.ubs1.pk,
+                            titulo='Bomba de infusão com alarme crítico',
+                            descricao='Sem energização na ala B',
+                            equipamento_id=self.eq1.pk,
+                            prioridade='URGENTE',
+                        )
+                        decidir_chamado_supervisor(self.supervisor, chamado.pk, 'aprovar')
+                        t0 = time.perf_counter()
+                        ordem = despachar_assistencia(
+                            self.gerente,
+                            chamado.pk,
+                            tecnico_id=self.tec1.pk,
+                            agendada_para=timezone.now() + timezone.timedelta(minutes=30),
+                            agendada_ate=timezone.now() + timezone.timedelta(minutes=90),
+                        )
+                        return chamado.pk, ordem, t0
+                finally:
+                    connections.close_all()
 
             chamado_id, ordem, t0 = await sync_to_async(execute_workflow, thread_sensitive=False)()
 
@@ -275,10 +279,13 @@ class RealtimeOSPwaEndToEndTests(TransactionTestCase):
             except asyncio.TimeoutError:
                 server_task.cancel()
 
-            ev_dump = await sync_to_async(
-                lambda: list(RealtimeEvent.objects.filter(organization=self.org_a).values('id', 'dedup_key', 'event_type', 'ordem_id', 'target_user_ids')),
-                thread_sensitive=False,
-            )()
+            def _dump_events():
+                try:
+                    return list(RealtimeEvent.objects.filter(organization=self.org_a).values('id', 'dedup_key', 'event_type', 'ordem_id', 'target_user_ids'))
+                finally:
+                    connections.close_all()
+
+            ev_dump = await sync_to_async(_dump_events, thread_sensitive=False)()
             self.assertIsNotNone(delivered_at, f'Evento da OS não chegou no stream SSE: headers={started_headers}, collected={collected!r}, events={ev_dump}')
             latency_ms = (delivered_at - t0) * 1000.0
             self.assertLess(latency_ms, 2000.0)
