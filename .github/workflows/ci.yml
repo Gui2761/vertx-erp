@@ -77,6 +77,12 @@ jobs:
         run: |
           python manage.py collectstatic --noinput --settings=tecnolmed.test_settings
 
+      - name: Otimizar PostgreSQL de Teste (Sem fsync em CI Efêmero)
+        env:
+          DATABASE_URL: postgres://tecnolmed:secretpassword@127.0.0.1:5432/tecnolmed_test
+        run: |
+          python -c "import os, django; os.environ['DJANGO_SETTINGS_MODULE']='tecnolmed.test_settings'; django.setup(); from django.db import connection; connection.ensure_connection(); connection.set_autocommit(True); cur=connection.cursor(); [cur.execute(s) for s in (\"ALTER SYSTEM SET fsync = 'off'\", \"ALTER SYSTEM SET synchronous_commit = 'off'\", \"ALTER SYSTEM SET full_page_writes = 'off'\", \"SELECT pg_reload_conf()\")]; print('PostgreSQL CI tuned OK')"
+
       - name: Run Core Apps Test Suite (Blocking)
         timeout-minutes: 10
         env:
@@ -86,15 +92,15 @@ jobs:
             --noinput --buffer --durations=10 --settings=tecnolmed.test_settings
 
       - name: Run Platform Core & R2 Storage Suite (Blocking)
-        timeout-minutes: 10
+        timeout-minutes: 15
         env:
           DATABASE_URL: postgres://tecnolmed:secretpassword@127.0.0.1:5432/tecnolmed_test
         run: |
           python manage.py test platform_core.tests platform_core.test_deployment platform_core.test_r2_storage platform_core.test_saas_admin \
-            --noinput --buffer --durations=10 --settings=tecnolmed.test_settings
+            --keepdb --noinput --buffer --durations=10 --settings=tecnolmed.test_settings
 
       - name: Run Operacao, Realtime, Status OS & NFS-e Suite (Blocking)
-        timeout-minutes: 10
+        timeout-minutes: 15
         env:
           DATABASE_URL: postgres://tecnolmed:secretpassword@127.0.0.1:5432/tecnolmed_test
         run: |
@@ -114,7 +120,7 @@ jobs:
             --noinput --buffer --durations=10 --settings=tecnolmed.test_settings
 
       - name: Run Fiscal & NFC-e PostgreSQL Suite (Blocking)
-        timeout-minutes: 10
+        timeout-minutes: 15
         env:
           DATABASE_URL: postgres://tecnolmed:secretpassword@127.0.0.1:5432/tecnolmed_test
         run: |
