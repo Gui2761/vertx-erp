@@ -19,25 +19,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test:
-    name: Testes, Segurança e Expand-and-Contract
+  checks:
+    name: Checks Django, Collectstatic e Expand-and-Contract
     runs-on: ubuntu-latest
-
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_DB: tecnolmed_test
-          POSTGRES_USER: tecnolmed
-          POSTGRES_PASSWORD: secretpassword
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -49,11 +33,6 @@ jobs:
         with:
           python-version: '3.12'
           cache: 'pip'
-
-      - name: Install System Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libpq-dev gcc curl
 
       - name: Install Python Dependencies
         run: |
@@ -77,71 +56,136 @@ jobs:
         run: |
           python manage.py collectstatic --noinput --settings=tecnolmed.test_settings
 
+  test_suites:
+    name: Suite (${{ matrix.suite }})
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: tecnolmed_test
+          POSTGRES_USER: tecnolmed
+          POSTGRES_PASSWORD: secretpassword
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: core
+            targets: "contas clientes equipamentos ordens commercial"
+          - suite: platform
+            targets: "platform_core.tests platform_core.test_deployment platform_core.test_r2_storage platform_core.test_saas_admin"
+          - suite: operacao
+            targets: "operacao.test_infra_ha_zero_downtime operacao.test_realtime_os_pwa operacao.test_nfse_reestruturado operacao.test_fluxo_completo_status_os operacao.test_contrato_governanca_os_ubs operacao.test_nfse_adn operacao.test_nfse_universal operacao.test_email_notifications operacao.test_financeiro_central operacao.test_overtime.OvertimeTests operacao.test_overtime.OvertimeConcurrencyTests operacao.test_employee_central.EmployeeCentralTests operacao.test_employee_central.EmployeeConcurrencyTests operacao.test_vertyx_contabil"
+          - suite: migrations_operacao
+            targets: "operacao.test_overtime.OvertimeMigrationTests operacao.test_employee_central.EmployeeMigrationTests"
+          - suite: fiscal
+            targets: "operacao.test_fiscal_configuration operacao.test_fiscal_documental operacao.test_fiscal_foundation.FiscalFoundationTests operacao.test_fiscal_foundation.FiscalConcurrencyTests operacao.test_fiscal_pretransmission operacao.test_fiscal_reforma_dfe_nfe operacao.test_fiscal_tenant_boundaries operacao.test_fiscal_transport_infrastructure operacao.test_nfce_homologacao.NFCeHomologacaoTests operacao.test_nfce_homologacao.NFCePureTests operacao.test_nfce_homologacao.NFCeConcurrencyTests"
+          - suite: migrations_fiscal
+            targets: "operacao.test_fiscal_foundation.FiscalMigrationPreservationTests operacao.test_nfce_homologacao.NFCeMigrationPreservationTests"
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install System Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpq-dev gcc curl
+
+      - name: Install Python Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-test.txt
+
       - name: Otimizar PostgreSQL de Teste (Sem fsync em CI Efêmero)
         env:
           DATABASE_URL: postgres://tecnolmed:secretpassword@127.0.0.1:5432/tecnolmed_test
         run: |
           python -c "import os, django; os.environ['DJANGO_SETTINGS_MODULE']='tecnolmed.test_settings'; django.setup(); from django.db import connection; connection.ensure_connection(); connection.set_autocommit(True); cur=connection.cursor(); [cur.execute(s) for s in (\"ALTER SYSTEM SET fsync = 'off'\", \"ALTER SYSTEM SET synchronous_commit = 'off'\", \"ALTER SYSTEM SET full_page_writes = 'off'\", \"SELECT pg_reload_conf()\")]; print('PostgreSQL CI tuned OK')"
 
-      - name: Run Core Apps Test Suite (Blocking)
-        timeout-minutes: 10
+      - name: Run Blocking Suite (${{ matrix.suite }})
         env:
           DATABASE_URL: postgres://tecnolmed:secretpassword@127.0.0.1:5432/tecnolmed_test
         run: |
-          python manage.py test contas clientes equipamentos ordens commercial \
+          python manage.py test ${{ matrix.targets }} \
             --noinput --buffer --durations=10 --settings=tecnolmed.test_settings
 
-      - name: Run Platform Core & R2 Storage Suite (Blocking)
-        timeout-minutes: 15
+  legacy_audit:
+    name: Full Legacy Suite Audit (Informative)
+    needs: checks
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
         env:
-          DATABASE_URL: postgres://tecnolmed:secretpassword@127.0.0.1:5432/tecnolmed_test
-        run: |
-          python manage.py test platform_core.tests platform_core.test_deployment platform_core.test_r2_storage platform_core.test_saas_admin \
-            --keepdb --noinput --buffer --durations=10 --settings=tecnolmed.test_settings
+          POSTGRES_DB: tecnolmed_test
+          POSTGRES_USER: tecnolmed
+          POSTGRES_PASSWORD: secretpassword
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
 
-      - name: Run Operacao, Realtime, Status OS & NFS-e Suite (Blocking)
-        timeout-minutes: 15
-        env:
-          DATABASE_URL: postgres://tecnolmed:secretpassword@127.0.0.1:5432/tecnolmed_test
-        run: |
-          python manage.py test \
-            operacao.test_infra_ha_zero_downtime \
-            operacao.test_realtime_os_pwa \
-            operacao.test_nfse_reestruturado \
-            operacao.test_fluxo_completo_status_os \
-            operacao.test_contrato_governanca_os_ubs \
-            operacao.test_nfse_adn \
-            operacao.test_nfse_universal \
-            operacao.test_email_notifications \
-            operacao.test_financeiro_central \
-            operacao.test_overtime \
-            operacao.test_employee_central \
-            operacao.test_vertyx_contabil \
-            --noinput --buffer --durations=10 --settings=tecnolmed.test_settings
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
 
-      - name: Run Fiscal & NFC-e PostgreSQL Suite (Blocking)
-        timeout-minutes: 15
-        env:
-          DATABASE_URL: postgres://tecnolmed:secretpassword@127.0.0.1:5432/tecnolmed_test
+      - name: Install System Dependencies
         run: |
-          python manage.py test \
-            operacao.test_fiscal_configuration \
-            operacao.test_fiscal_documental \
-            operacao.test_fiscal_foundation \
-            operacao.test_fiscal_pretransmission \
-            operacao.test_fiscal_reforma_dfe_nfe \
-            operacao.test_fiscal_tenant_boundaries \
-            operacao.test_fiscal_transport_infrastructure \
-            operacao.test_nfce_homologacao \
-            --noinput --buffer --durations=10 --settings=tecnolmed.test_settings
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpq-dev gcc curl
 
-      - name: Full Legacy Suite Audit (Informative until legacy UI test cleanup)
-        continue-on-error: true
-        timeout-minutes: 10
+      - name: Install Python Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-test.txt
+
+      - name: Full Legacy Suite Audit
         env:
           DATABASE_URL: postgres://tecnolmed:secretpassword@127.0.0.1:5432/tecnolmed_test
         run: |
-          python manage.py test --noinput --settings=tecnolmed.test_settings
+          python manage.py test --noinput --buffer --settings=tecnolmed.test_settings
+
+  test:
+    name: Testes, Segurança e Expand-and-Contract
+    needs: [ checks, test_suites ]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consolidar Suítes Bloqueantes
+        run: |
+          if [ "${{ needs.checks.result }}" != "success" ] || [ "${{ needs.test_suites.result }}" != "success" ]; then
+            echo "::error ::Uma ou mais suítes bloqueantes falharam (checks=${{ needs.checks.result }}, test_suites=${{ needs.test_suites.result }})."
+            exit 1
+          fi
+          echo "Todas as 6 suítes bloqueantes e validações Expand-and-Contract passaram no PostgreSQL 16."
 
   docker:
     name: Build Docker Image
