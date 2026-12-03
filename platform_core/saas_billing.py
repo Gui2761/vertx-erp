@@ -73,6 +73,8 @@ def obter_ou_criar_assinatura(organization):
 
 def gerar_cobranca_pix(organization, valor=None, gateway='ASAAS'):
     """Gera uma nova cobrança Pix com Copia e Cola e QR Code para a organização."""
+    if getattr(settings, 'VERTYX_ENV', '') == 'homologacao' or not getattr(settings, 'ALLOW_PRODUCTION_EXTERNAL_CALLS', True):
+        gateway = 'SIMULADO'
     assinatura = obter_ou_criar_assinatura(organization)
     
     if valor is None:

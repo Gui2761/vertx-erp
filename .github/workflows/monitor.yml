@@ -1,0 +1,38 @@
+name: Monitoramento Contínuo VERTYX (SLA, Latência, SSL e Banco)
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  monitor:
+    name: Health, Readiness, Latência & SSL Monitor
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install Python Dependencies
+        run: |
+          pip install -r requirements.txt --quiet
+
+      - name: Auditar Endpoints de Produção e Homologação
+        env:
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+          DATABASE_URL: ""
+        run: |
+          python manage.py health_monitor \
+            --target https://vertyxerp.com.br/health/ready/ \
+            --target https://vertyxerp.com.br/health/live/ \
+            --ssl-host vertyxerp.com.br \
+            --max-latency-ms 2500 \
+            --min-ssl-days 14 \
+            --settings=tecnolmed.test_settings

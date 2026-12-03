@@ -8,7 +8,7 @@ from django.conf import settings
 
 _organization = ContextVar('vertyx_organization', default=None)
 _PROD_TTL_CACHE = {}
-_PROD_TTL_SECONDS = 60.0
+_PROD_TTL_SECONDS = float(__import__('os').environ.get('ORG_CACHE_TTL_SECONDS', '10.0'))
 _CACHE_LOCK = threading.Lock()
 
 

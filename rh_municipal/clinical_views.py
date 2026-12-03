@@ -3,7 +3,7 @@ import uuid
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.http import HttpResponse
+from django.http import HttpResponse, HttpResponseNotAllowed
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
@@ -108,15 +108,19 @@ def _render_chart(request, patient_id, *, encounter_id=None, bound=None, status=
 
 @login_required
 @never_cache
-@require_GET
 def citizen_chart(request, patient_id):
+    svc._require(request.user, 'saude.records.view')
+    if request.method not in ('GET', 'HEAD'):
+        return HttpResponseNotAllowed(['GET', 'HEAD'])
     return _render_chart(request, patient_id)
 
 
 @login_required
 @never_cache
-@require_POST
 def begin_encounter(request, patient_id):
+    svc._require(request.user, 'saude.records.create')
+    if request.method != 'POST':
+        return HttpResponseNotAllowed(['POST'])
     patient = svc.chart_patient(request.user, patient_id, capability='saude.records.create')
     form = EncounterForm(request.POST, actor=request.user, patient=patient)
     if form.is_valid():

@@ -280,3 +280,65 @@ from .saas_models import (
     ItemContratoSaaS, AssinaturaSaaS,
     HistoricoPlanoSaaS, PrimeiroAcessoSaaS, AuditoriaSaaS,
 )
+
+
+class FeatureFlag(models.Model):
+    """Controle granular de funcionalidades com kill-switch imediato sem redeploy."""
+
+    AMBIENTES_VALIDOS = ('local', 'homologacao', 'producao')
+
+    chave = models.SlugField(max_length=80, unique=True)
+    nome = models.CharField(max_length=140)
+    descricao = models.TextField(blank=True)
+    habilitada_global = models.BooleanField(default=False)
+    emergencia_desligado = models.BooleanField(
+        default=False,
+        help_text='Kill switch imediato: bloqueia a funcionalidade em todos os escopos sem novo deploy.',
+    )
+    ambientes = models.JSONField(default=list, blank=True)
+    percentual_rollout = models.PositiveSmallIntegerField(default=100)
+    empresas_incluidas = models.ManyToManyField(
+        Organization, blank=True, related_name='feature_flags_incluidas',
+    )
+    empresas_excluidas = models.ManyToManyField(
+        Organization, blank=True, related_name='feature_flags_excluidas',
+    )
+    filiais_incluidas = models.ManyToManyField(
+        FilialEmpresa, blank=True, related_name='feature_flags_filiais',
+    )
+    planos_incluidos = models.ManyToManyField(
+        PlanoSaaS, blank=True, related_name='feature_flags_planos',
+    )
+    usuarios_incluidos = models.ManyToManyField(
+        settings.AUTH_USER_MODEL, blank=True, related_name='feature_flags_usuarios',
+    )
+    criado_em = models.DateTimeField(auto_now_add=True)
+    atualizado_em = models.DateTimeField(auto_now=True)
+    atualizado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='feature_flags_atualizadas',
+    )
+
+    class Meta:
+        ordering = ['chave']
+
+    def __str__(self):
+        status = 'KILL-SWITCH OFF' if self.emergencia_desligado else ('ON' if self.habilitada_global else 'SCOPED/OFF')
+        return f'{self.chave} ({status})'
+
+    def clean(self):
+        super().clean()
+        if not isinstance(self.ambientes, list):
+            raise ValidationError({'ambientes': 'Ambientes deve ser uma lista de nomes válidos.'})
+        invalid = [a for a in self.ambientes if a not in self.AMBIENTES_VALIDOS]
+        if invalid:
+            raise ValidationError({'ambientes': f'Ambiente inválido: {", ".join(map(str, invalid))}.'})
+        if not 0 <= int(self.percentual_rollout) <= 100:
+            raise ValidationError({'percentual_rollout': 'Percentual de rollout deve ficar entre 0 e 100.'})
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)

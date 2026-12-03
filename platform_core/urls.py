@@ -46,5 +46,8 @@ urlpatterns += [
     path('saas/catalogo/recursos/<int:pk>/', saas_views.recurso_produto_form, name='saas_resource_edit'),
     path('saas/contratos/', saas_views.contratos, name='saas_contracts'),
     path('saas/contratos/<int:pk>/<str:action>/', saas_views.contrato_status, name='saas_contract_status'),
+    path('saas/feature-flags/', saas_views.feature_flags_list, name='saas_feature_flags'),
+    path('saas/feature-flags/salvar/', saas_views.feature_flag_save, name='saas_feature_flag_save'),
+    path('saas/feature-flags/<int:pk>/emergencia/', saas_views.feature_flag_toggle_emergency, name='saas_feature_flag_emergency'),
     path('primeiro-acesso/<str:token>/', saas_views.primeiro_acesso, name='saas_first_access'),
 ]

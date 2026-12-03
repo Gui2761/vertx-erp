@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
+from django.db import DatabaseError
 from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
@@ -15,6 +17,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from platform_core.access import effective_role, require_erp
 from platform_core.context import current_organization
+from platform_core.lifecycle import close_stale_connections, is_draining
 from .realtime import (
     fetch_authorized_delta,
     is_pg_listener_active,
@@ -42,8 +45,23 @@ def _parse_int_cursor(raw_value: str | None) -> int | None:
     return int(raw_value)
 
 
+def _safe_fetch_authorized_delta(user_id: int, org_id: int, since_id: int | None = None, limit: int = 50) -> dict:
+    """Executa consulta threadpool fechando conexões obsoletas para evitar exaustão de pool no PostgreSQL."""
+    close_stale_connections()
+    try:
+        return fetch_authorized_delta(user_id, org_id, since_id, limit=limit)
+    except DatabaseError:
+        time.sleep(0.05)
+        close_stale_connections()
+        return fetch_authorized_delta(user_id, org_id, since_id, limit=limit)
+    finally:
+        close_stale_connections()
+
+
 async def realtime_stream(request):
     """Stream Server-Sent Events (SSE) nativo para entregas imediatas multi-tenant sem polling bloqueante."""
+    if is_draining():
+        return HttpResponse(status=503)
     if not await sync_to_async(lambda: request.user.is_authenticated)():
         return HttpResponse(status=401)
 
@@ -56,7 +74,7 @@ async def realtime_stream(request):
     last_id_param = request.GET.get('since') or request.headers.get('Last-Event-ID')
     initial_cursor = _parse_int_cursor(last_id_param)
 
-    init_snap = await sync_to_async(fetch_authorized_delta, thread_sensitive=False)(
+    init_snap = await sync_to_async(_safe_fetch_authorized_delta, thread_sensitive=False)(
         user_id, org_id, initial_cursor
     )
     if not init_snap['authorized']:
@@ -66,6 +84,7 @@ async def realtime_stream(request):
         cursor = int(init_snap['cursor'])
         last_heartbeat = time.monotonic()
         last_revocation_check = time.monotonic()
+        fallback_interval = max(1.5, float(os.environ.get('REALTIME_SSE_FALLBACK_SECONDS', '4.0')))
 
         async with realtime_hub.subscribe(org_id) as queue:
             yield _format_sse(
@@ -80,24 +99,29 @@ async def realtime_stream(request):
                 yield _format_sse('vertyx_update', item, event_id=item['id'])
 
             try:
-                while True:
-                    # Sem PG LISTEN ativo (ex.: Transaction Pooler), verifica watermark a cada 1.2s sem bloquear worker;
-                    # com PG LISTEN ativo, acorda imediatamente no notify e checaheartbeat/revogacao a cada 15s.
-                    timeout = 15.0 if is_pg_listener_active() else 1.2
+                while not is_draining():
+                    # Sem PG LISTEN ativo (ex.: Transaction Pooler), verifica watermark em intervalo controlado;
+                    # com PG LISTEN ativo, acorda imediatamente no notify e checa heartbeat/revogação a cada 15s.
+                    timeout = 15.0 if is_pg_listener_active() else fallback_interval
                     woke_by_queue = False
                     try:
-                        await asyncio.wait_for(queue.get(), timeout=timeout)
+                        await asyncio.wait_for(queue.get(), timeout=min(timeout, 2.0) if not is_draining() else 0.1)
                         woke_by_queue = True
                         while not queue.empty():
                             queue.get_nowait()
                     except asyncio.TimeoutError:
                         pass
 
+                    if is_draining():
+                        break
+
                     now_mono = time.monotonic()
-                    should_check_db = woke_by_queue or not is_pg_listener_active() or (now_mono - last_revocation_check >= 15.0)
+                    should_check_db = woke_by_queue or (
+                        not is_pg_listener_active() and (now_mono - last_revocation_check >= fallback_interval)
+                    ) or (now_mono - last_revocation_check >= 15.0)
                     if should_check_db:
                         last_revocation_check = now_mono
-                        delta = await sync_to_async(fetch_authorized_delta, thread_sensitive=False)(
+                        delta = await sync_to_async(_safe_fetch_authorized_delta, thread_sensitive=False)(
                             user_id, org_id, cursor
                         )
                         if not delta['authorized']:
@@ -114,6 +138,8 @@ async def realtime_stream(request):
                     if now_mono - last_heartbeat >= 15.0:
                         last_heartbeat = now_mono
                         yield b': keepalive\n\n'
+                if is_draining():
+                    yield b'retry: 1000\n' + _format_sse('reconnect', {'reason': 'deploy_drain'})
             except asyncio.CancelledError:
                 return
 
@@ -131,7 +157,7 @@ def realtime_updates(request):
     require_erp(request.user)
     org = current_organization()
     since_id = _parse_int_cursor(request.GET.get('since'))
-    snap = fetch_authorized_delta(request.user.pk, org.pk, since_id)
+    snap = _safe_fetch_authorized_delta(request.user.pk, org.pk, since_id)
     if not snap['authorized']:
         return JsonResponse({'error': 'Acesso revogado ou não autorizado.'}, status=403)
     return JsonResponse({

@@ -1,23 +1,16 @@
-name: Keep Alive - Render 24/7 Always On
+name: Health Keepalive & Uptime Fallback
 
 on:
-  schedule:
-    # Executa a cada 10 minutos para garantir que o Render nunca entre em modo de suspensão
-    - cron: '*/10 * * * *'
-  workflow_dispatch: # Permite disparo manual a qualquer momento
+  workflow_dispatch:
 
+# Substituído pelo workflow contínuo .github/workflows/monitor.yml voltado para vertyxerp.com.br na Fly.io.
 jobs:
-  ping:
-    name: Keep Alive Ping
+  verify:
+    name: Fly.io Live Health Verification
     runs-on: ubuntu-latest
     steps:
-      - name: Ping Vertyx Health Endpoint
+      - name: Ping Vertyx Fly.io Readiness Endpoint
         run: |
-          echo "Disparando ping de atividade para o Render..."
-          STATUS=$(curl -s -o /dev/null -w "%{http_code}" https://vertyx-erp.onrender.com/health/)
-          echo "Status retornado pelo Render: $STATUS"
-          if [ "$STATUS" = "200" ]; then
-            echo "Render ativo e saudável!"
-          else
-            echo "Aviso: Render retornou código $STATUS"
-          fi
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" https://vertyxerp.com.br/health/ready/)
+          echo "Status Fly.io Produção: $STATUS"
+          [ "$STATUS" = "200" ]

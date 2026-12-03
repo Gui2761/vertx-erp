@@ -6,7 +6,7 @@ from django.shortcuts import redirect
 from django.urls import reverse
 from .context import tenant_context
 from .models import OrganizationMembership
-from .access import erp_code_for_path, require_erp
+from .access import erp_code_for_path, require_erp, resolve_fiscal_erp_code
 
 
 class SmartGZipMiddleware(GZipMiddleware):
@@ -183,7 +183,7 @@ class OrganizationMiddleware:
                 if c_dict is not None:
                     c_dict[('membership', request.user.pk)] = membership
         # Todo endpoint fora de plataforma/login/admin/static é Assistência e exige ERP.
-        public = request.path.startswith(('/vertyx/', '/contas/login/', '/contas/logout/', '/contas/recuperar-senha/', '/contas/redefinir/', '/admin/', '/static/', '/saas/', '/api/bancos/webhook/', '/primeiro-acesso/', '/gestao-publica/convites/aceitar/', '/gestao-publica/publico/', '/gestao-publica/saude/', '/gestao-publica/cidadao/')) or request.path in PUBLIC_COMMERCIAL_PATHS | {'/health/', '/manifest.webmanifest', '/manifest-adm.webmanifest', '/manifest-pdv.webmanifest', '/sw.js','/pdv/manifest.webmanifest','/vendedor/manifest.webmanifest','/tecnico/manifest.webmanifest','/admin-pwa/manifest.webmanifest','/pdv/sw.js','/vendedor/sw.js','/tecnico/sw.js','/pdv/entrar/','/vendedor/entrar/','/gestao-publica/','/gestao-publica/login/','/gestao-publica/manifest.webmanifest','/gestao-publica/sw.js'}
+        public = request.path.startswith(('/vertyx/', '/contas/login/', '/contas/logout/', '/contas/recuperar-senha/', '/contas/redefinir/', '/admin/', '/static/', '/saas/', '/api/bancos/webhook/', '/primeiro-acesso/', '/gestao-publica/convites/aceitar/', '/gestao-publica/publico/', '/gestao-publica/saude/', '/gestao-publica/cidadao/')) or request.path in PUBLIC_COMMERCIAL_PATHS | {'/health/', '/health/live/', '/health/ready/', '/manifest.webmanifest', '/manifest-adm.webmanifest', '/manifest-pdv.webmanifest', '/sw.js','/pdv/manifest.webmanifest','/vendedor/manifest.webmanifest','/tecnico/manifest.webmanifest','/admin-pwa/manifest.webmanifest','/pdv/sw.js','/vendedor/sw.js','/tecnico/sw.js','/pdv/entrar/','/vendedor/entrar/','/gestao-publica/','/gestao-publica/login/','/gestao-publica/manifest.webmanifest','/gestao-publica/sw.js'}
         if request.path.startswith('/admin/') and request.user.is_authenticated and not request.user.is_superuser:
             return _forbidden(request, 'O Django Admin pertence à operação VERTYX. Use a administração da organização no ERP.', 'Administração VERTYX')
         if not public:
@@ -198,24 +198,34 @@ class OrganizationMiddleware:
             equipment_qr = bool(re.fullmatch(r'/equipamentos/qr/[0-9a-fA-F-]{36}/', request.path))
             if request.membership.role == 'CLIENTE' and not request.path.startswith('/portal/') and not equipment_qr:
                 return _forbidden(request, 'Acesso restrito ao portal do cliente.', 'Portal do Cliente')
-            product_code = erp_code_for_path(request.path)
-            if product_code is None:
-                return _forbidden(request, 'Esta rota ainda não está associada a um produto VERTYX autorizado.', 'Rota Não Autorizada')
-            try:
-                require_erp(request.user, request.organization, code=product_code)
-            except PermissionDenied:
-                return _forbidden(request, 'Produto ou acesso do usuário não autorizado nesta organização.', 'Permissão Insuficiente')
+            if request.path.startswith('/fiscal/'):
+                product_code = resolve_fiscal_erp_code(request.user, request.organization)
+                if product_code is None:
+                    return _forbidden(request, 'Produto ou acesso do usuário não autorizado nesta organização.', 'Permissão Insuficiente')
+            else:
+                product_code = erp_code_for_path(request.path)
+                if product_code is None:
+                    return _forbidden(request, 'Esta rota ainda não está associada a um produto VERTYX autorizado.', 'Rota Não Autorizada')
+                try:
+                    require_erp(request.user, request.organization, code=product_code)
+                except PermissionDenied:
+                    return _forbidden(request, 'Produto ou acesso do usuário não autorizado nesta organização.', 'Permissão Insuficiente')
             with tenant_context(request.organization):
                 if not public:
-                    from .modules import product_module_enabled, required_modules_for_path
-                    required = required_modules_for_path(request.path, request.resolver_match)
-                    if any(not product_module_enabled(request.user, product_code, code, request.organization) for code in required):
-                        return _forbidden(request, 'Módulo não contratado ou desabilitado nesta organização.', 'Módulo Não Contratado')
+                    if request.path.startswith('/fiscal/'):
+                        from .modules import fiscal_module_enabled
+                        if not fiscal_module_enabled(request.user, request.organization, product_code):
+                            return _forbidden(request, 'Módulo não contratado ou desabilitado nesta organização.', 'Módulo Não Contratado')
+                    else:
+                        from .modules import product_module_enabled, required_modules_for_path
+                        required = required_modules_for_path(request.path, request.resolver_match)
+                        if any(not product_module_enabled(request.user, product_code, code, request.organization) for code in required):
+                            return _forbidden(request, 'Módulo não contratado ou desabilitado nesta organização.', 'Módulo Não Contratado')
                 response = self.get_response(request)
         else:
             with tenant_context(request.organization):
                 response = self.get_response(request)
-        if request.path != '/health/' and not request.path.startswith(('/static/', '/sw.js')) and 'manifest' not in request.path:
+        if not request.path.startswith(('/health/', '/static/', '/sw.js')) and 'manifest' not in request.path:
             if 'text/event-stream' in response.get('Content-Type', ''):
                 response['Cache-Control'] = 'no-cache, no-store, no-transform'
             else:

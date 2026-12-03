@@ -91,9 +91,16 @@ def _pg_listener_worker() -> None:
     from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
 
     while True:
+        from platform_core.lifecycle import is_draining
+        if is_draining():
+            break
         conn = None
         try:
-            params = connection.get_connection_params()
+            params = dict(connection.get_connection_params())
+            params.setdefault('keepalives', 1)
+            params.setdefault('keepalives_idle', 30)
+            params.setdefault('keepalives_interval', 10)
+            params.setdefault('keepalives_count', 3)
             conn = psycopg2.connect(**params)
             conn.set_isolation_level(ISOLATION_LEVEL_AUTOCOMMIT)
             cur = conn.cursor()
@@ -101,8 +108,8 @@ def _pg_listener_worker() -> None:
             _PG_LISTENER_ACTIVE = True
             last_ping = time.monotonic()
 
-            while True:
-                readable, _, _ = select.select([conn], [], [], 25.0)
+            while not is_draining():
+                readable, _, _ = select.select([conn], [], [], 10.0)
                 if readable:
                     conn.poll()
                     while conn.notifies:
@@ -115,13 +122,14 @@ def _pg_listener_worker() -> None:
                                 realtime_hub.notify_local(org_id, ev_id)
                         except (ValueError, TypeError, json.JSONDecodeError):
                             pass
-                elif time.monotonic() - last_ping >= 50.0:
+                elif time.monotonic() - last_ping >= 45.0:
                     cur.execute('SELECT 1;')
                     last_ping = time.monotonic()
         except Exception as exc:
             _PG_LISTENER_ACTIVE = False
             logger.debug('PostgreSQL LISTEN desconectado (%s); fallback watermark ativo.', exc)
-            time.sleep(5.0)
+            if not is_draining():
+                time.sleep(5.0)
         finally:
             _PG_LISTENER_ACTIVE = False
             if conn is not None:
@@ -149,6 +157,8 @@ def ensure_pg_listener_started() -> None:
 
 
 def _send_web_push_batch(org_id: int, event_data: dict[str, Any], recipient_user_ids: list[int]) -> None:
+    if not getattr(settings, 'OUTBOUND_NOTIFICATIONS_ENABLED', True) or getattr(settings, 'VERTYX_ENV', '') == 'homologacao':
+        return
     vapid_private = (getattr(settings, 'VAPID_PRIVATE_KEY', '') or '').strip()
     if not vapid_private or not recipient_user_ids:
         return

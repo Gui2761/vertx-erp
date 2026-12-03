@@ -1,24 +1,37 @@
-# fly.toml — Configuração de produção do VERTYX ERP em São Paulo (gru)
+# fly.toml — Configuração de Produção Atual (Stage 1: 1 VM + bucket R2 atual até aprovação da Etapa 7)
 app = "vertyx-erp"
 primary_region = "gru"
+kill_signal = "SIGTERM"
+kill_timeout = "30s"
 
 [build]
   dockerfile = "Dockerfile"
 
+[deploy]
+  strategy = "rolling"
+  release_command = "python manage.py migrate_locked --noinput"
+  release_command_timeout = "10m"
+  wait_timeout = "5m"
+
 [env]
   PORT = "8000"
   DEBUG = "False"
+  VERTYX_ENV = "producao"
   DJANGO_SETTINGS_MODULE = "tecnolmed.settings"
+  SKIP_MIGRATE_ON_START = "1"
   UPLOAD_STORAGE = "s3"
   S3_BUCKET_NAME = "vertyx-homologacao"
   S3_REGION_NAME = "auto"
   S3_ADDRESSING_STYLE = "path"
   S3_ENDPOINT_URL = "https://4e5ee6fe2da401439ba26ea69e799b1f.r2.cloudflarestorage.com"
   TIME_ZONE = "America/Maceio"
-  ALLOWED_HOSTS = "vertyxerp.com.br,www.vertyxerp.com.br,app.vertyxerp.com.br,homolog.vertyxerp.com.br,vertyx-erp.fly.dev"
-  CSRF_TRUSTED_ORIGINS = "https://vertyxerp.com.br,https://www.vertyxerp.com.br,https://app.vertyxerp.com.br,https://homolog.vertyxerp.com.br,https://vertyx-erp.fly.dev"
+  ALLOWED_HOSTS = "vertyxerp.com.br,www.vertyxerp.com.br,app.vertyxerp.com.br,vertyx-erp.fly.dev"
+  CSRF_TRUSTED_ORIGINS = "https://vertyxerp.com.br,https://www.vertyxerp.com.br,https://app.vertyxerp.com.br,https://vertyx-erp.fly.dev"
   WEB_CONCURRENCY = "2"
   GUNICORN_THREADS = "8"
+  DATABASE_POOL_MODE = "session"
+  CONN_MAX_AGE = "60"
+  REALTIME_SSE_FALLBACK_SECONDS = "4.0"
 
 [http_service]
   internal_port = 8000
@@ -28,13 +41,29 @@ primary_region = "gru"
   min_machines_running = 1
   processes = ["app"]
 
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 80
+    hard_limit = 120
+
   [[http_service.checks]]
-    interval = "30s"
+    interval = "15s"
     timeout = "5s"
-    grace_period = "20s"
+    grace_period = "30s"
     method = "GET"
-    path = "/health/"
+    path = "/health/ready/"
     [http_service.checks.headers]
+      Host = "vertyxerp.com.br"
+
+[checks]
+  [checks.liveness]
+    port = 8000
+    type = "http"
+    interval = "15s"
+    timeout = "3s"
+    method = "GET"
+    path = "/health/live/"
+    [checks.liveness.headers]
       Host = "vertyxerp.com.br"
 
 [[vm]]

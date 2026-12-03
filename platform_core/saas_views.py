@@ -17,9 +17,10 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from .models import (
-    ERPProductModule, ERPProductResource, ERPCatalog, MembershipERP, ModuloOrganizacao, Organization,
-    OrganizationERP, OrganizationMembership,
+    ERPProductModule, ERPProductResource, ERPCatalog, FeatureFlag, FilialEmpresa,
+    MembershipERP, ModuloOrganizacao, Organization, OrganizationERP, OrganizationMembership,
 )
+from .feature_flags import invalidate_feature_flag_cache
 from .context import tenant_context
 from .saas_models import (
     AdministradorPlataforma, AssinaturaSaaS, AuditoriaSaaS,
@@ -922,3 +923,91 @@ def plano_form(request, pk=None):
         'back': reverse('platform_core:saas_plans'), 'linked': linked,
         'module_form': True,
     }, status=400 if request.method == 'POST' and form.errors else 200)
+
+
+@require_GET
+def feature_flags_list(request):
+    denied = _guard(request)
+    if denied:
+        return denied
+    flags = (
+        FeatureFlag.objects
+        .prefetch_related('empresas_incluidas', 'empresas_excluidas', 'filiais_incluidas', 'planos_incluidos', 'usuarios_incluidos')
+        .order_by('chave')
+    )
+    User = get_user_model()
+    return _render(request, 'platform_core/saas/feature_flags.html', {
+        'flags': flags,
+        'organizations': Organization.objects.order_by('razao_social'),
+        'branches': FilialEmpresa.all_objects.filter(organization__status='ATIVA').select_related('organization').order_by('organization__razao_social', 'nome'),
+        'plans': PlanoSaaS.objects.order_by('nome'),
+        'users': User.objects.filter(is_active=True).order_by('username')[:200],
+        'env_choices': FeatureFlag.AMBIENTES_VALIDOS,
+    })
+
+
+@require_POST
+def feature_flag_save(request):
+    denied = _guard(request)
+    if denied:
+        return denied
+    pk = request.POST.get('pk')
+    flag = get_object_or_404(FeatureFlag, pk=pk) if pk else FeatureFlag()
+    creating = flag.pk is None
+    flag.chave = (request.POST.get('chave') or flag.chave or '').strip().lower()
+    flag.nome = (request.POST.get('nome') or flag.nome or '').strip()
+    flag.descricao = (request.POST.get('descricao') or '').strip()
+    flag.habilitada_global = request.POST.get('habilitada_global') == 'on'
+    flag.emergencia_desligado = request.POST.get('emergencia_desligado') == 'on'
+    flag.ambientes = [a for a in request.POST.getlist('ambientes') if a in FeatureFlag.AMBIENTES_VALIDOS]
+    try:
+        flag.percentual_rollout = max(0, min(100, int(request.POST.get('percentual_rollout') or 100)))
+    except (ValueError, TypeError):
+        flag.percentual_rollout = 100
+    flag.atualizado_por = request.user
+    try:
+        with transaction.atomic():
+            flag.save()
+            flag.empresas_incluidas.set([int(i) for i in request.POST.getlist('empresas_incluidas') if str(i).isdigit()])
+            flag.empresas_excluidas.set([int(i) for i in request.POST.getlist('empresas_excluidas') if str(i).isdigit()])
+            flag.filiais_incluidas.set([int(i) for i in request.POST.getlist('filiais_incluidas') if str(i).isdigit()])
+            flag.planos_incluidos.set([int(i) for i in request.POST.getlist('planos_incluidos') if str(i).isdigit()])
+            flag.usuarios_incluidos.set([int(i) for i in request.POST.getlist('usuarios_incluidos') if str(i).isdigit()])
+            invalidate_feature_flag_cache(flag.chave)
+            registrar(
+                request.user,
+                'FEATURE_FLAG_CRIADA' if creating else 'FEATURE_FLAG_ATUALIZADA',
+                f'feature_flag:{flag.chave}',
+                details={
+                    'habilitada_global': flag.habilitada_global,
+                    'emergencia_desligado': flag.emergencia_desligado,
+                    'ambientes': flag.ambientes,
+                    'percentual_rollout': flag.percentual_rollout,
+                },
+            )
+    except (ValidationError, IntegrityError) as exc:
+        _audit_redirect_error(request, exc)
+    else:
+        messages.success(request, f'Feature Flag "{flag.chave}" salva e sincronizada sem redeploy.')
+    return redirect('platform_core:saas_feature_flags')
+
+
+@require_POST
+def feature_flag_toggle_emergency(request, pk):
+    denied = _guard(request)
+    if denied:
+        return denied
+    flag = get_object_or_404(FeatureFlag, pk=pk)
+    flag.emergencia_desligado = not flag.emergencia_desligado
+    flag.atualizado_por = request.user
+    flag.save(update_fields=['emergencia_desligado', 'atualizado_por', 'atualizado_em'])
+    invalidate_feature_flag_cache(flag.chave)
+    registrar(
+        request.user,
+        'FEATURE_FLAG_KILL_SWITCH',
+        f'feature_flag:{flag.chave}',
+        details={'emergencia_desligado': flag.emergencia_desligado},
+    )
+    estado = 'BLOQUEADA (Kill Switch)' if flag.emergencia_desligado else 'REATIVADA (seguindo regras)'
+    messages.warning(request, f'Feature Flag "{flag.chave}" marcada como {estado}.')
+    return redirect('platform_core:saas_feature_flags')

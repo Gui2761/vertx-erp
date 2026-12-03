@@ -11,6 +11,58 @@ def required(config, name):
     return value
 
 
+def resolve_vertyx_env(config, debug, settings_module=''):
+    raw = config('VERTYX_ENV', default='').strip().lower()
+    aliases = {
+        'local': 'local',
+        'dev': 'local',
+        'development': 'local',
+        'test': 'local',
+        'homologacao': 'homologacao',
+        'homologação': 'homologacao',
+        'staging': 'homologacao',
+        'producao': 'producao',
+        'produção': 'producao',
+        'prod': 'producao',
+        'production': 'producao',
+    }
+    if raw:
+        resolved = aliases.get(raw)
+        if not resolved:
+            raise ImproperlyConfigured('VERTYX_ENV deve ser local, homologacao ou producao.')
+        return resolved
+    if settings_module == 'tecnolmed.homologation_settings':
+        return 'homologacao'
+    fly_name = (config('FLY_APP_NAME', default='') or '').strip().lower()
+    if 'homolog' in fly_name or 'staging' in fly_name:
+        return 'homologacao'
+    return 'local' if debug else 'producao'
+
+
+def configure_caches(config, vertyx_env='local'):
+    redis_url = config('REDIS_URL', default='').strip()
+    if redis_url:
+        parsed = urlsplit(redis_url)
+        if parsed.scheme not in ('redis', 'rediss') or not parsed.hostname:
+            raise ImproperlyConfigured('REDIS_URL deve utilizar esquema redis:// ou rediss://.')
+        return {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': redis_url,
+            'KEY_PREFIX': f'vertyx:{vertyx_env}',
+        }
+    backend_mode = config('CACHE_BACKEND', default='locmem').strip().lower()
+    if backend_mode == 'database':
+        return {
+            'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+            'LOCATION': config('CACHE_DB_TABLE', default='vertyx_shared_cache'),
+            'KEY_PREFIX': f'vertyx:{vertyx_env}',
+        }
+    return {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': f'vertyx-cybersecurity-cache-{vertyx_env}',
+    }
+
+
 def postgres_database(config, debug):
     url = config('DATABASE_URL', default='').strip()
     if not url and not debug:
@@ -31,9 +83,16 @@ def postgres_database(config, debug):
             'HOST': config('POSTGRES_HOST', default='db'),
             'PORT': config('POSTGRES_PORT', default='5432'),
         }
-    database['CONN_MAX_AGE'] = config('CONN_MAX_AGE', default=60, cast=int)
+    pool_mode = config('DATABASE_POOL_MODE', default='session').strip().lower()
+    default_conn_max_age = 0 if pool_mode == 'transaction' else 60
+    database['CONN_MAX_AGE'] = config('CONN_MAX_AGE', default=default_conn_max_age, cast=int)
     database['CONN_HEALTH_CHECKS'] = True
+    if pool_mode == 'transaction':
+        database['DISABLE_SERVER_SIDE_CURSORS'] = True
     database.setdefault('OPTIONS', {})['connect_timeout'] = 5
+    statement_timeout_ms = config('DATABASE_STATEMENT_TIMEOUT_MS', default=0, cast=int)
+    if statement_timeout_ms > 0:
+        database['OPTIONS']['options'] = f'-c statement_timeout={int(statement_timeout_ms)}'
     if config('DATABASE_SSL_REQUIRE', default=not debug, cast=bool):
         database['OPTIONS']['sslmode'] = 'require'
     return database

@@ -4,7 +4,14 @@ Configurações do projeto TECNOLMED Gestão Clínica (ERP de assistência técn
 from pathlib import Path
 from decouple import config, Csv
 from django.core.exceptions import ImproperlyConfigured
-from .deployment import postgres_database, upload_storage, homologation_storage, validate_public_settings
+from .deployment import (
+    configure_caches,
+    homologation_storage,
+    postgres_database,
+    resolve_vertyx_env,
+    upload_storage,
+    validate_public_settings,
+)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -13,6 +20,8 @@ MUNICIPAL_HEALTH_ENCRYPTION_KEY = config('MUNICIPAL_HEALTH_ENCRYPTION_KEY', defa
 RENDER_EXTERNAL_HOSTNAME = config("RENDER_EXTERNAL_HOSTNAME", default=None)
 FLY_APP_NAME = config("FLY_APP_NAME", default=None)
 DEBUG = config("DEBUG", default=not bool(RENDER_EXTERNAL_HOSTNAME or FLY_APP_NAME), cast=bool)
+VERTYX_ENV = resolve_vertyx_env(config, DEBUG, config("DJANGO_SETTINGS_MODULE", default=""))
+APP_RELEASE = config("FLY_IMAGE_REF", default=config("RELEASE_SHA", default="dev"))
 SECRET_KEY = config("SECRET_KEY", default="dev-secret-key-nao-use-em-producao" if DEBUG else '')
 ALLOWED_HOSTS = config("ALLOWED_HOSTS", default="localhost,127.0.0.1" if DEBUG else '', cast=Csv())
 CSRF_TRUSTED_ORIGINS = config('CSRF_TRUSTED_ORIGINS', default='', cast=Csv())
@@ -34,15 +43,28 @@ if FLY_APP_NAME:
     if fly_origin not in CSRF_TRUSTED_ORIGINS:
         CSRF_TRUSTED_ORIGINS.append(fly_origin)
 
-OFFICIAL_VERTYX_DOMAINS = [
+_PROD_DOMAINS = [
     'vertyxerp.com.br',
     'www.vertyxerp.com.br',
     'app.vertyxerp.com.br',
-    'homolog.vertyxerp.com.br',
-    'tecnolmed-erp.onrender.com',
-    'vertyx-erp.onrender.com',
     'vertyx-erp.fly.dev',
 ]
+_HOMOLOG_DOMAINS = [
+    'homologacao.vertyxerp.com.br',
+    'homolog.vertyxerp.com.br',
+    'vertyx-erp-homologacao.fly.dev',
+]
+_LEGACY_DOMAINS = [
+    'tecnolmed-erp.onrender.com',
+    'vertyx-erp.onrender.com',
+]
+if VERTYX_ENV == 'producao':
+    OFFICIAL_VERTYX_DOMAINS = [*_PROD_DOMAINS, *_LEGACY_DOMAINS]
+elif VERTYX_ENV == 'homologacao':
+    OFFICIAL_VERTYX_DOMAINS = [*_HOMOLOG_DOMAINS]
+else:
+    OFFICIAL_VERTYX_DOMAINS = [*_PROD_DOMAINS, *_HOMOLOG_DOMAINS, *_LEGACY_DOMAINS]
+
 for domain in OFFICIAL_VERTYX_DOMAINS:
     if domain not in ALLOWED_HOSTS:
         ALLOWED_HOSTS.append(domain)
@@ -108,6 +130,7 @@ TEMPLATES = [
                 "django.contrib.messages.context_processors.messages",
                 "operacao.navigation.menu",
                 "platform_core.contingency.context",
+                "platform_core.feature_flags.context",
             ],
         },
     },
@@ -189,20 +212,22 @@ if not DEBUG:
     SECURE_SSL_REDIRECT = True
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
-    SECURE_REDIRECT_EXEMPT = [r'^health/$']
+    SECURE_REDIRECT_EXEMPT = [r'^health(/live|/ready)?/$']
     SECURE_HSTS_SECONDS = 31536000  # 1 ano de HSTS estrito
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_HSTS_PRELOAD = True
     SECURE_CONTENT_TYPE_NOSNIFF = True
     SECURE_BROWSER_XSS_FILTER = True
     X_FRAME_OPTIONS = 'DENY'
-    SESSION_ENGINE = 'django.contrib.sessions.backends.cached_db'
+    # Com múltiplas instâncias sem Redis, sessões em DB garantem zero divergência de estado entre máquinas.
+    SESSION_ENGINE = (
+        'django.contrib.sessions.backends.cached_db'
+        if config('REDIS_URL', default='').strip()
+        else 'django.contrib.sessions.backends.db'
+    )
 
 CACHES = {
-    'default': {
-        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
-        'LOCATION': 'vertyx-cybersecurity-cache',
-    }
+    'default': configure_caches(config, VERTYX_ENV)
 }
 
 from platform_core.logging_utils import logging_config
@@ -231,8 +256,10 @@ EMAIL_TIMEOUT = config("EMAIL_TIMEOUT", default=10, cast=int)
 # Motor Universal de NFS-e (Padrão Nacional SEFIN/ADN + Gateways Multi-Município)
 import sys as _sys
 _RUNNING_TESTS = "test" in _sys.argv or "pytest" in _sys.modules
-FISCAL_NFSE_ADN_LIVE = config("FISCAL_NFSE_ADN_LIVE", default=not _RUNNING_TESTS, cast=bool)
-FISCAL_NFSE_GATEWAY_LIVE = config("FISCAL_NFSE_GATEWAY_LIVE", default=not _RUNNING_TESTS, cast=bool)
+ALLOW_PRODUCTION_EXTERNAL_CALLS = (VERTYX_ENV == "producao") and not _RUNNING_TESTS
+OUTBOUND_NOTIFICATIONS_ENABLED = config("OUTBOUND_NOTIFICATIONS_ENABLED", default=(VERTYX_ENV != "homologacao"), cast=bool)
+FISCAL_NFSE_ADN_LIVE = config("FISCAL_NFSE_ADN_LIVE", default=(VERTYX_ENV == "producao" and not _RUNNING_TESTS), cast=bool)
+FISCAL_NFSE_GATEWAY_LIVE = config("FISCAL_NFSE_GATEWAY_LIVE", default=(VERTYX_ENV == "producao" and not _RUNNING_TESTS), cast=bool)
 NUVEM_FISCAL_CLIENT_ID = config("NUVEM_FISCAL_CLIENT_ID", default="")
 NUVEM_FISCAL_CLIENT_SECRET = config("NUVEM_FISCAL_CLIENT_SECRET", default="")
 FOCUS_NFE_TOKEN = config("FOCUS_NFE_TOKEN", default="")

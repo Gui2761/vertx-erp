@@ -4,11 +4,11 @@ on:
   schedule:
     # Executa todos os dias às 03:00 UTC (00:00 Horário de Brasília)
     - cron: '0 3 * * *'
-  workflow_dispatch: # Permite disparo manual pelo painel do GitHub Actions
+  workflow_dispatch:
 
 jobs:
   backup:
-    name: Execute Daily Database Backup
+    name: Execute and Verify Off-Site Database Backup
     runs-on: ubuntu-latest
 
     steps:
@@ -18,14 +18,29 @@ jobs:
       - name: Setup Flyctl
         uses: superfly/flyctl-actions/setup-flyctl@master
 
-      - name: Trigger Remote Backup on Fly.io
-        run: |
-          echo "Disparando comando de backup na máquina ativa do Fly.io..."
-          flyctl ssh console -a vertyx-erp -C "python manage.py backup_db --retention=14"
+      - name: Gerar e Enviar Backup para R2 (Produção)
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-        continue-on-error: true
-
-      - name: Log Backup Execution
         run: |
-          echo "Rotina de backup concluída com sucesso em $(date -u)"
+          if [ -z "$FLY_API_TOKEN" ]; then
+            echo "::error ::FLY_API_TOKEN ausente."
+            exit 1
+          fi
+          flyctl ssh console -a vertyx-erp -C "python manage.py backup_db --retention=30"
+
+      - name: Validar Integridade e Checksum do Backup Gerado
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          flyctl ssh console -a vertyx-erp -C "python manage.py verify_backup --min-records=1"
+
+      - name: Notificar Equipe em Caso de Falha no Backup
+        if: failure()
+        env:
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+        run: |
+          if [ -n "$ALERT_WEBHOOK_URL" ]; then
+            curl -sS -X POST -H "Content-Type: application/json" \
+              -d "{\"text\":\"[CRITICO] Falha no backup automático do VERTYX Produção (${{ github.run_id }}).\"}" \
+              "$ALERT_WEBHOOK_URL" || true
+          fi

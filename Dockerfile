@@ -6,7 +6,7 @@ ENV PYTHONUNBUFFERED=1
 WORKDIR /app
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libpq-dev gcc \
+    && apt-get install -y --no-install-recommends libpq-dev gcc postgresql-client \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
@@ -22,7 +22,8 @@ RUN python manage.py collectstatic --noinput
 
 EXPOSE 8000
 
-# Usado quando o container roda sozinho (ex.: Render), sem docker-compose.
-# As migrations já vêm versionadas no repositório — não geramos migrations
-# em produção, só aplicamos (migrate) as que já existem.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
+  CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('PORT', '8000') + '/health/live/', timeout=3)" || exit 1
+
+# Usado quando o container roda sozinho, com migrations gerenciadas via release_command ou migrate_locked.
 CMD ["/bin/sh", "/app/scripts/start.sh"]

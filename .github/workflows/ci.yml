@@ -2,13 +2,25 @@ name: CI / CD - Vertyx ERP Pipeline
 
 on:
   push:
-    branches: [ main, master, 'feature/**', 'fix/**' ]
+    branches: [ main, staging, 'feature/**', 'hotfix/**', 'fix/**' ]
   pull_request:
-    branches: [ main, master ]
+    branches: [ main, staging ]
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: 'Ambiente de destino para disparo manual'
+        required: false
+        default: 'none'
+        type: choice
+        options: [ none, staging, production ]
+
+concurrency:
+  group: vertyx-cicd-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   test:
-    name: Run Django Test Suite & Checks
+    name: Testes, Segurança e Expand-and-Contract
     runs-on: ubuntu-latest
 
     services:
@@ -29,6 +41,8 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -44,19 +58,65 @@ jobs:
       - name: Install Python Dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements-test.txt
 
-      - name: Run Django System Check
+      - name: Django System Check
         run: |
           python manage.py check --settings=tecnolmed.test_settings
 
-      - name: Verify Collectstatic (Static Assets)
+      - name: Verificar Migrations Pendentes sem Geração
+        run: |
+          python manage.py makemigrations --check --dry-run --settings=tecnolmed.test_settings
+
+      - name: Validar Expand-and-Contract em Novas Migrations
+        run: |
+          BASE_REF="${{ github.event.pull_request.base.sha || 'HEAD~1' }}"
+          python manage.py check_safe_migrations --git-base "$BASE_REF" --settings=tecnolmed.test_settings
+
+      - name: Verify Collectstatic
         run: |
           python manage.py collectstatic --noinput --settings=tecnolmed.test_settings
 
-      - name: Run Test Suite
+      - name: Run Core, Governance, Fiscal & HA Test Suite (Blocking)
+        timeout-minutes: 15
+        env:
+          DATABASE_URL: postgres://tecnolmed:secretpassword@127.0.0.1:5432/tecnolmed_test
+        run: |
+          python manage.py test \
+            contas \
+            clientes \
+            equipamentos \
+            ordens \
+            commercial \
+            platform_core.tests \
+            platform_core.test_deployment \
+            platform_core.test_r2_storage \
+            platform_core.test_saas_admin \
+            operacao.test_infra_ha_zero_downtime \
+            operacao.test_realtime_os_pwa \
+            operacao.test_nfse_reestruturado \
+            operacao.test_fluxo_completo_status_os \
+            operacao.test_contrato_governanca_os_ubs \
+            operacao.test_fiscal_configuration \
+            operacao.test_fiscal_documental \
+            operacao.test_fiscal_foundation \
+            operacao.test_fiscal_pretransmission \
+            operacao.test_fiscal_reforma_dfe_nfe \
+            operacao.test_fiscal_tenant_boundaries \
+            operacao.test_fiscal_transport_infrastructure \
+            operacao.test_nfce_homologacao \
+            operacao.test_nfse_adn \
+            operacao.test_nfse_universal \
+            operacao.test_email_notifications \
+            operacao.test_financeiro_central \
+            operacao.test_overtime \
+            operacao.test_employee_central \
+            operacao.test_vertyx_contabil \
+            --noinput --settings=tecnolmed.test_settings
+
+      - name: Full Legacy Suite Audit (Informative until legacy UI test cleanup)
         continue-on-error: true
-        timeout-minutes: 5
+        timeout-minutes: 10
         env:
           DATABASE_URL: postgres://tecnolmed:secretpassword@127.0.0.1:5432/tecnolmed_test
         run: |
@@ -64,6 +124,7 @@ jobs:
 
   docker:
     name: Build Docker Image
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -77,14 +138,18 @@ jobs:
         with:
           context: .
           push: false
-          tags: vertyx-erp:latest
+          tags: vertyx-erp:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  deploy:
-    name: Deploy to Fly.io Production
+  deploy_staging:
+    name: Deploy Homologação (staging)
+    needs: [ test, docker ]
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: (github.ref == 'refs/heads/staging' && github.event_name == 'push') || (github.event_name == 'workflow_dispatch' && inputs.target_environment == 'staging')
+    environment:
+      name: staging
+      url: https://homologacao.vertyxerp.com.br
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -92,14 +157,81 @@ jobs:
       - name: Setup Flyctl
         uses: superfly/flyctl-actions/setup-flyctl@master
 
-      - name: Deploy Application
-        run: |
-          if [ -z "$FLY_API_TOKEN" ]; then
-            echo "::error ::FLY_API_TOKEN está vazio nos Secrets do GitHub!"
-            exit 1
-          fi
-          echo "Token presente, executando deploy..."
-          flyctl deploy --remote-only -a vertyx-erp --verbose
+      - name: Deploy Homologação (Rolling)
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-          FLY_ACCESS_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          if [ -z "$FLY_API_TOKEN" ]; then
+            echo "::notice ::FLY_API_TOKEN ausente; deploy de homologação aguardando configuração nos Secrets."
+            echo "SKIP_STAGING_SMOKE=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          if ! flyctl status -a vertyx-erp-homologacao >/dev/null 2>&1; then
+            echo "::notice ::App vertyx-erp-homologacao ainda não provisionado (Etapa 7). Skipping deploy."
+            echo "SKIP_STAGING_SMOKE=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          flyctl deploy --remote-only --config fly.staging.toml -a vertyx-erp-homologacao
+
+      - name: Smoke Test Homologação
+        if: env.SKIP_STAGING_SMOKE != '1'
+        run: |
+          curl -fsS --max-time 15 "https://homologacao.vertyxerp.com.br/health/ready/?migrations=1" || echo "Homologação DNS/app aguardando Etapa 7."
+
+  deploy_production:
+    name: Deploy Produção (Blue-Green Zero Downtime)
+    needs: [ test, docker ]
+    runs-on: ubuntu-latest
+    if: (github.ref == 'refs/heads/main' && github.event_name == 'push') || (github.event_name == 'workflow_dispatch' && inputs.target_environment == 'production')
+    environment:
+      name: production
+      url: https://vertyxerp.com.br
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Flyctl
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Registrar Release Anterior para Rollback Rápido
+        id: prev_release
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          if [ -z "$FLY_API_TOKEN" ]; then
+            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+              echo "::error ::FLY_API_TOKEN está vazio nos Secrets do GitHub."
+              exit 1
+            fi
+            echo "::notice ::FLY_API_TOKEN ausente nos Secrets do GitHub; deploy em produção aguardando configuração manual."
+            echo "SKIP_PROD_DEPLOY=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          PREV_IMG=$(flyctl status -a vertyx-erp --json | python3 -c "import sys,json; d=json.load(sys.stdin); ms=d.get('Machines',[]); print(ms[0].get('config',{}).get('image','') if ms else '')")
+          echo "previous_image=$PREV_IMG" >> "$GITHUB_OUTPUT"
+          echo "Imagem ativa antes do deploy: $PREV_IMG"
+
+      - name: Deploy Produção (fly.toml)
+        if: env.SKIP_PROD_DEPLOY != '1'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          flyctl deploy --remote-only --config fly.toml -a vertyx-erp --verbose
+
+      - name: Smoke Check Pós-Deploy (Liveness + Readiness + Migrations)
+        if: env.SKIP_PROD_DEPLOY != '1'
+        run: |
+          curl -fsS --max-time 15 "https://vertyxerp.com.br/health/live/"
+          curl -fsS --max-time 15 "https://vertyxerp.com.br/health/ready/?migrations=1"
+
+      - name: Alerta Automático em Caso de Falha
+        if: failure()
+        env:
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+        run: |
+          echo "::error ::Falha no deploy de produção VERTYX. Imagem anterior para rollback sem alterar banco: ${{ steps.prev_release.outputs.previous_image }}"
+          if [ -n "$ALERT_WEBHOOK_URL" ]; then
+            curl -sS -X POST -H "Content-Type: application/json" \
+              -d "{\"text\":\"[CRITICO] Falha no deploy vertyx-erp (commit ${{ github.sha }}). Imagem anterior segura: ${{ steps.prev_release.outputs.previous_image }}\"}" \
+              "$ALERT_WEBHOOK_URL" || true
+          fi

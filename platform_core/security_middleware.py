@@ -89,8 +89,9 @@ class SecurityHeadersMiddleware(MiddlewareMixin):
         # 4. Anti-Clickjacking
         response['X-Frame-Options'] = 'DENY'
 
-        # 5. Referrer Policy
-        response['Referrer-Policy'] = 'strict-origin-when-cross-origin'
+        # 5. Referrer Policy (preserva cabeçalho específico da view quando definido, ex. 'origin' em primeiro acesso)
+        if 'Referrer-Policy' not in response:
+            response['Referrer-Policy'] = 'strict-origin-when-cross-origin'
 
         # 6. Cross-Origin Opener Policy
         response['Cross-Origin-Opener-Policy'] = 'same-origin'

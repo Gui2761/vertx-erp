@@ -2,10 +2,12 @@ from django.contrib import admin
 from django.urls import path, include
 from django.views.generic import RedirectView
 from platform_core import media_views
-from platform_core.health import health
+from platform_core.health import health, health_live, health_ready
 
 urlpatterns = [
     path('health/', health, name='health'),
+    path('health/live/', health_live, name='health_live'),
+    path('health/ready/', health_ready, name='health_ready'),
     path('saas/', RedirectView.as_view(url='/vertyx/saas/', permanent=False)),
     path('saas/<path:subpath>', RedirectView.as_view(url='/vertyx/saas/%(subpath)s', permanent=False)),
     path("admin/", admin.site.urls),

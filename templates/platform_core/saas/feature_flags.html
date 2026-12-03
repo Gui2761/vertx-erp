@@ -1,0 +1,132 @@
+{% extends "platform_core/saas/base.html" %}
+{% block title %}Feature Flags · VERTYX Admin{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+  <div>
+    <h1 class="h3 mb-1">Feature Flags & Kill Switch Operacional</h1>
+    <p class="text-muted mb-0">Ativação granular por Empresa, Filial, Usuário, Plano e Ambiente, com desligamento imediato sem redeploy.</p>
+  </div>
+</div>
+
+<div class="card mb-4">
+  <div class="card-header fw-semibold">Criar ou atualizar Feature Flag</div>
+  <div class="card-body">
+    <form method="post" action="{% url 'platform_core:saas_feature_flag_save' %}" class="row g-3">
+      {% csrf_token %}
+      <div class="col-md-4">
+        <label class="form-label">Chave (slug)</label>
+        <input type="text" name="chave" class="form-control" required placeholder="ex: nfse-novo-fluxo">
+      </div>
+      <div class="col-md-5">
+        <label class="form-label">Nome</label>
+        <input type="text" name="nome" class="form-control" required placeholder="Nome legível da funcionalidade">
+      </div>
+      <div class="col-md-3">
+        <label class="form-label">Rollout (%)</label>
+        <input type="number" name="percentual_rollout" class="form-control" min="0" max="100" value="100">
+      </div>
+      <div class="col-12">
+        <label class="form-label">Descrição</label>
+        <input type="text" name="descricao" class="form-control" placeholder="Objetivo técnico ou plano de rollback">
+      </div>
+      <div class="col-md-4">
+        <label class="form-label">Ambientes permitidos (vazio = todos)</label>
+        <select name="ambientes" class="form-select" multiple size="3">
+          {% for env in env_choices %}<option value="{{ env }}">{{ env }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label">Empresas incluídas</label>
+        <select name="empresas_incluidas" class="form-select" multiple size="3">
+          {% for org in organizations %}<option value="{{ org.pk }}">{{ org.display_name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label">Empresas excluídas</label>
+        <select name="empresas_excluidas" class="form-select" multiple size="3">
+          {% for org in organizations %}<option value="{{ org.pk }}">{{ org.display_name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label">Filiais incluídas</label>
+        <select name="filiais_incluidas" class="form-select" multiple size="3">
+          {% for br in branches %}<option value="{{ br.pk }}">{{ br.organization.display_name }} · {{ br.nome }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label">Planos SaaS incluídos</label>
+        <select name="planos_incluidos" class="form-select" multiple size="3">
+          {% for pl in plans %}<option value="{{ pl.pk }}">{{ pl.nome }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label">Usuários incluídos</label>
+        <select name="usuarios_incluidos" class="form-select" multiple size="3">
+          {% for u in users %}<option value="{{ u.pk }}">{{ u.username }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-12 d-flex gap-4 align-items-center flex-wrap">
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" name="habilitada_global" id="id_hab_global">
+          <label class="form-check-label" for="id_hab_global">Habilitada Globalmente (respeita % rollout e ambientes)</label>
+        </div>
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" name="emergencia_desligado" id="id_emerg_off">
+          <label class="form-check-label text-danger fw-semibold" for="id_emerg_off">Kill Switch de Emergência (Desligar imediatamente)</label>
+        </div>
+        <button type="submit" class="btn btn-primary ms-auto">Salvar Feature Flag</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header fw-semibold">Flags configuradas</div>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Chave / Nome</th>
+          <th>Status Efetivo</th>
+          <th>Ambientes</th>
+          <th>Escopos</th>
+          <th>Ação Imediata</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in flags %}
+        <tr>
+          <td><code>{{ f.chave }}</code><br><small class="text-muted">{{ f.nome }}</small></td>
+          <td>
+            {% if f.emergencia_desligado %}
+              <span class="badge bg-danger">KILL SWITCH OFF</span>
+            {% elif f.habilitada_global %}
+              <span class="badge bg-success">GLOBAL ({{ f.percentual_rollout }}%)</span>
+            {% else %}
+              <span class="badge bg-secondary">ESCOPO SELETIVO</span>
+            {% endif %}
+          </td>
+          <td>{{ f.ambientes|join:", "|default:"Todos" }}</td>
+          <td>
+            <small>
+              Emp+: {{ f.empresas_incluidas.count }} · Emp-: {{ f.empresas_excluidas.count }} ·
+              Fil: {{ f.filiais_incluidas.count }} · Pln: {{ f.planos_incluidos.count }} · Usr: {{ f.usuarios_incluidos.count }}
+            </small>
+          </td>
+          <td>
+            <form method="post" action="{% url 'platform_core:saas_feature_flag_emergency' f.pk %}">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm {% if f.emergencia_desligado %}btn-outline-success{% else %}btn-danger{% endif %}">
+                {% if f.emergencia_desligado %}Reativar Regras{% else %}Kill Switch OFF{% endif %}
+              </button>
+            </form>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="5" class="text-center text-muted py-4">Nenhuma Feature Flag cadastrada.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
