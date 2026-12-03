@@ -77,26 +77,48 @@ jobs:
         run: |
           python manage.py collectstatic --noinput --settings=tecnolmed.test_settings
 
-      - name: Run Core, Governance, Fiscal & HA Test Suite (Blocking)
-        timeout-minutes: 15
+      - name: Run Core Apps Test Suite (Blocking)
+        timeout-minutes: 10
+        env:
+          DATABASE_URL: postgres://tecnolmed:secretpassword@127.0.0.1:5432/tecnolmed_test
+        run: |
+          python manage.py test contas clientes equipamentos ordens commercial \
+            --noinput --buffer --durations=10 --settings=tecnolmed.test_settings
+
+      - name: Run Platform Core & R2 Storage Suite (Blocking)
+        timeout-minutes: 10
+        env:
+          DATABASE_URL: postgres://tecnolmed:secretpassword@127.0.0.1:5432/tecnolmed_test
+        run: |
+          python manage.py test platform_core.tests platform_core.test_deployment platform_core.test_r2_storage platform_core.test_saas_admin \
+            --noinput --buffer --durations=10 --settings=tecnolmed.test_settings
+
+      - name: Run Operacao, Realtime, Status OS & NFS-e Suite (Blocking)
+        timeout-minutes: 10
         env:
           DATABASE_URL: postgres://tecnolmed:secretpassword@127.0.0.1:5432/tecnolmed_test
         run: |
           python manage.py test \
-            contas \
-            clientes \
-            equipamentos \
-            ordens \
-            commercial \
-            platform_core.tests \
-            platform_core.test_deployment \
-            platform_core.test_r2_storage \
-            platform_core.test_saas_admin \
             operacao.test_infra_ha_zero_downtime \
             operacao.test_realtime_os_pwa \
             operacao.test_nfse_reestruturado \
             operacao.test_fluxo_completo_status_os \
             operacao.test_contrato_governanca_os_ubs \
+            operacao.test_nfse_adn \
+            operacao.test_nfse_universal \
+            operacao.test_email_notifications \
+            operacao.test_financeiro_central \
+            operacao.test_overtime \
+            operacao.test_employee_central \
+            operacao.test_vertyx_contabil \
+            --noinput --buffer --durations=10 --settings=tecnolmed.test_settings
+
+      - name: Run Fiscal & NFC-e PostgreSQL Suite (Blocking)
+        timeout-minutes: 10
+        env:
+          DATABASE_URL: postgres://tecnolmed:secretpassword@127.0.0.1:5432/tecnolmed_test
+        run: |
+          python manage.py test \
             operacao.test_fiscal_configuration \
             operacao.test_fiscal_documental \
             operacao.test_fiscal_foundation \
@@ -105,14 +127,7 @@ jobs:
             operacao.test_fiscal_tenant_boundaries \
             operacao.test_fiscal_transport_infrastructure \
             operacao.test_nfce_homologacao \
-            operacao.test_nfse_adn \
-            operacao.test_nfse_universal \
-            operacao.test_email_notifications \
-            operacao.test_financeiro_central \
-            operacao.test_overtime \
-            operacao.test_employee_central \
-            operacao.test_vertyx_contabil \
-            --noinput --settings=tecnolmed.test_settings
+            --noinput --buffer --durations=10 --settings=tecnolmed.test_settings
 
       - name: Full Legacy Suite Audit (Informative until legacy UI test cleanup)
         continue-on-error: true
