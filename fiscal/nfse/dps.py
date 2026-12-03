@@ -48,6 +48,13 @@ def construir_xml_dps(dados: DadosDPS) -> etree._Element:
     etree.SubElement(inf_dps, "tpEmit").text = "1"  # Prestador
     etree.SubElement(inf_dps, "cLocEmi").text = dados.servico.municipio_prestacao_ibge
 
+    if getattr(dados, "substituicao_chave_nfse", ""):
+        subst = etree.SubElement(inf_dps, "subst")
+        etree.SubElement(subst, "chSubstda").text = str(dados.substituicao_chave_nfse).strip()
+        etree.SubElement(subst, "cMotivo").text = str(getattr(dados, "substituicao_codigo_motivo", "01") or "01")
+        if getattr(dados, "substituicao_motivo", ""):
+            etree.SubElement(subst, "xMotivo").text = str(dados.substituicao_motivo)[:255]
+
     # Prestador do Serviço
     prest = etree.SubElement(inf_dps, "prest")
     cnpj_prest = re.sub(r'\D', '', dados.prestador.cnpj)
@@ -67,6 +74,8 @@ def construir_xml_dps(dados: DadosDPS) -> etree._Element:
         etree.SubElement(toma, "CNPJ").text = doc_toma
     elif doc_toma:
         etree.SubElement(toma, "CPF").text = doc_toma.zfill(11)[:11]
+    if getattr(dados.tomador, "inscricao_municipal", None):
+        etree.SubElement(toma, "IM").text = str(dados.tomador.inscricao_municipal)[:30]
     etree.SubElement(toma, "xNome").text = dados.tomador.razao_social_nome[:150]
 
     if dados.tomador.endereco and dados.tomador.endereco.municipio_ibge:
@@ -79,7 +88,6 @@ def construir_xml_dps(dados: DadosDPS) -> etree._Element:
         if dados.tomador.endereco.complemento:
             etree.SubElement(end, "xCpl").text = dados.tomador.endereco.complemento[:60]
         etree.SubElement(end, "xBairro").text = (dados.tomador.endereco.bairro or 'Centro')[:60]
-        etree.SubElement(end, "UF").text = (dados.tomador.endereco.uf or '')[:2]
 
     if dados.tomador.telefone:
         etree.SubElement(toma, "fone").text = re.sub(r'\D', '', dados.tomador.telefone)[:11]
@@ -94,16 +102,32 @@ def construir_xml_dps(dados: DadosDPS) -> etree._Element:
     c_serv = etree.SubElement(serv, "cServ")
     codigo_trib = re.sub(r'\D', '', dados.servico.codigo_tributacao_nacional)
     etree.SubElement(c_serv, "cTribNac").text = codigo_trib
+    if getattr(dados.servico, "codigo_tributacao_municipal", None):
+        etree.SubElement(c_serv, "cTribMun").text = str(dados.servico.codigo_tributacao_municipal)[:20]
     etree.SubElement(c_serv, "xDescServ").text = dados.servico.discriminacao[:2000]
+    if getattr(dados.servico, "codigo_nbs", None):
+        nbs_clean = re.sub(r'\D', '', dados.servico.codigo_nbs)
+        if nbs_clean:
+            etree.SubElement(c_serv, "cNBS").text = nbs_clean[:9]
+    if getattr(dados.servico, "informacoes_complementares", None):
+        info_compl = etree.SubElement(serv, "infoCompl")
+        etree.SubElement(info_compl, "xInfComp").text = str(dados.servico.informacoes_complementares)[:2000]
 
     # Valores e Tributos
     valores = etree.SubElement(inf_dps, "valores")
     v_serv_prest = etree.SubElement(valores, "vServPrest")
     etree.SubElement(v_serv_prest, "vServ").text = formatar_decimal(dados.valores.valor_servicos)
 
-    if dados.valores.valor_desconto_incondicionado > 0:
+    if dados.valores.valor_desconto_incondicionado > 0 or dados.valores.valor_desconto_condicionado > 0:
         v_desc = etree.SubElement(valores, "vDescCondIncond")
-        etree.SubElement(v_desc, "vDescIncond").text = formatar_decimal(dados.valores.valor_desconto_incondicionado)
+        if dados.valores.valor_desconto_incondicionado > 0:
+            etree.SubElement(v_desc, "vDescIncond").text = formatar_decimal(dados.valores.valor_desconto_incondicionado)
+        if dados.valores.valor_desconto_condicionado > 0:
+            etree.SubElement(v_desc, "vDescCond").text = formatar_decimal(dados.valores.valor_desconto_condicionado)
+
+    if dados.valores.valor_deducoes > 0:
+        v_ded_red = etree.SubElement(valores, "vDedRed")
+        etree.SubElement(v_ded_red, "vDR").text = formatar_decimal(dados.valores.valor_deducoes)
 
     trib = etree.SubElement(valores, "trib")
     trib_mun = etree.SubElement(trib, "tribMun")
@@ -113,6 +137,34 @@ def construir_xml_dps(dados: DadosDPS) -> etree._Element:
     iss_calculado = dados.valores.calcular_iss(dados.servico.aliquota_iss)
     etree.SubElement(trib_mun, "vISSQN").text = formatar_decimal(iss_calculado)
     etree.SubElement(trib_mun, "tpRetISSQN").text = dados.servico.tipo_retencao_iss.value
+
+    if any(
+        getattr(dados.valores, f) > 0
+        for f in ("retencao_pis", "retencao_cofins", "retencao_inss", "retencao_ir", "retencao_csll")
+    ):
+        trib_fed = etree.SubElement(trib, "tribFed")
+        if dados.valores.retencao_pis > 0 or dados.valores.retencao_cofins > 0:
+            piscofins = etree.SubElement(trib_fed, "piscofins")
+            etree.SubElement(piscofins, "CST").text = "01"
+            if dados.valores.retencao_pis > 0:
+                etree.SubElement(piscofins, "vPis").text = formatar_decimal(dados.valores.retencao_pis)
+            if dados.valores.retencao_cofins > 0:
+                etree.SubElement(piscofins, "vCofins").text = formatar_decimal(dados.valores.retencao_cofins)
+        if dados.valores.retencao_inss > 0:
+            etree.SubElement(trib_fed, "vRetCP").text = formatar_decimal(dados.valores.retencao_inss)
+        if dados.valores.retencao_ir > 0:
+            etree.SubElement(trib_fed, "vRetIRRF").text = formatar_decimal(dados.valores.retencao_ir)
+        if dados.valores.retencao_csll > 0:
+            etree.SubElement(trib_fed, "vRetCSLL").text = formatar_decimal(dados.valores.retencao_csll)
+
+    if getattr(dados.valores, "valor_ibs", Decimal("0")) > 0 or getattr(dados.valores, "valor_cbs", Decimal("0")) > 0:
+        ibscbs = etree.SubElement(valores, "IBSCBS")
+        etree.SubElement(ibscbs, "CST").text = getattr(dados.valores, "cst_ibscbs", "") or "000"
+        etree.SubElement(ibscbs, "cClassTrib").text = getattr(dados.valores, "classificacao_tributaria", "") or "000001"
+        if dados.valores.valor_ibs > 0:
+            etree.SubElement(ibscbs, "vIBS").text = formatar_decimal(dados.valores.valor_ibs)
+        if dados.valores.valor_cbs > 0:
+            etree.SubElement(ibscbs, "vCBS").text = formatar_decimal(dados.valores.valor_cbs)
 
     return root
 

@@ -65,6 +65,8 @@ class TomadorDPS:
     email: Optional[str] = None
     telefone: Optional[str] = None
     inscricao_municipal: Optional[str] = None
+    inscricao_estadual: Optional[str] = None
+    codigo_pais: str = '1058'
 
 
 @dataclass
@@ -76,6 +78,9 @@ class ServicoDPS:
     aliquota_iss: Decimal = Decimal('5.00')
     tipo_retencao_iss: TipoRetencaoISS = TipoRetencaoISS.NAO_RETIDO
     codigo_municipio_incidencia: Optional[str] = None
+    codigo_tributacao_municipal: Optional[str] = None
+    codigo_nbs: Optional[str] = None
+    informacoes_complementares: Optional[str] = None
 
 
 @dataclass
@@ -90,6 +95,13 @@ class ValoresDPS:
     retencao_inss: Decimal = Decimal('0.00')
     retencao_ir: Decimal = Decimal('0.00')
     retencao_csll: Decimal = Decimal('0.00')
+    # Reforma Tributária (EC 132 / NT 2025.002)
+    aliquota_ibs: Decimal = Decimal('0.00')
+    valor_ibs: Decimal = Decimal('0.00')
+    aliquota_cbs: Decimal = Decimal('0.00')
+    valor_cbs: Decimal = Decimal('0.00')
+    cst_ibscbs: str = ''
+    classificacao_tributaria: str = ''
 
     @property
     def base_calculo_iss(self) -> Decimal:
@@ -111,3 +123,6 @@ class DadosDPS:
     servico: ServicoDPS
     valores: ValoresDPS
     versao_aplicacao: str = 'VERTYX_1.0'
+    substituicao_chave_nfse: str = ''
+    substituicao_motivo: str = ''
+    substituicao_codigo_motivo: str = '01'

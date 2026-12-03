@@ -7,9 +7,10 @@ def resolver(tipo, ambiente='SIMULACAO', motor=None):
     if motor in ('NFSE_ADN', 'NFSE_ADN_HOM') or tipo in ('NFSE_ADN', 'NFSE_ADN_HOM'):
         from .nfse_adn import MotorNFSeADN
         return MotorNFSeADN(ambiente=ambiente if ambiente in ('PRODUCAO', 'HOMOLOGACAO') else 'HOMOLOGACAO')
-    if motor in ('NFSE_NUVEM_FISCAL', 'NFSE_FOCUS_NFE') or tipo in ('NFSE_NUVEM_FISCAL', 'NFSE_FOCUS_NFE'):
+    if motor in ('NFSE_NUVEM_FISCAL', 'NFSE_FOCUS_NFE', 'NFSE_MUNICIPAL') or tipo in ('NFSE_NUVEM_FISCAL', 'NFSE_FOCUS_NFE', 'NFSE_MUNICIPAL'):
         from .nfse_gateway import MotorNFSeGateway
-        return MotorNFSeGateway(provedor=motor or tipo, ambiente=ambiente)
+        provedor = 'NFSE_NUVEM_FISCAL' if (motor == 'NFSE_MUNICIPAL' or tipo == 'NFSE_MUNICIPAL') else (motor or tipo)
+        return MotorNFSeGateway(provedor=provedor, ambiente=ambiente)
     if motor == 'NFSE_RPS_CONTINGENCIA' or tipo == 'NFSE_RPS_CONTINGENCIA':
         from fiscal.nfse.contingencia import MotorNFSeContingencia
         return MotorNFSeContingencia()

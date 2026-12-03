@@ -68,7 +68,7 @@ def assinar_xml_elemento(
     cert_b64 = base64.b64encode(cert_der).decode("ascii")
     etree.SubElement(x509_data, ds + "X509Certificate").text = cert_b64
 
-    return etree.tostring(root, encoding="utf-8", xml_declaration=True, pretty_print=True)
+    return etree.tostring(root, encoding="utf-8", xml_declaration=True, pretty_print=False)
 
 
 def assinar_xml_dps(xml_bytes: bytes, chave_privada: RSAPrivateKey, certificado: x509.Certificate) -> bytes:

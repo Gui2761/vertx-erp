@@ -110,9 +110,11 @@ class MotorNFSeGateway:
         if not hasattr(documento, 'detalhesnfse'):
             raise ValidationError('NFS-e exige seus detalhes de serviço (competência, código e município).')
         det = documento.detalhesnfse
-        if not det.codigo_servico:
+        cod_svc_eff = det.codigo_tributacao_nacional or det.codigo_servico or documento.codigo_servico
+        if not cod_svc_eff:
             raise ValidationError('Código do serviço (LC 116 / NBS) é obrigatório.')
-        if not det.municipio_incidencia or len(digits(det.municipio_incidencia)) != 7:
+        mun_eff = det.municipio_incidencia or det.municipio_prestacao or documento.municipio
+        if not mun_eff or len(digits(mun_eff)) != 7:
             raise ValidationError('Código IBGE do município (7 dígitos) é obrigatório.')
         cnpj_emit = digits(getattr(documento.estabelecimento, 'cnpj', '') or getattr(documento.organization, 'cnpj', ''))
         if len(cnpj_emit) != 14:
@@ -165,6 +167,10 @@ class MotorNFSeGateway:
             raise ValidationError('Em Produção, informe um cliente/tomador com CPF ou CNPJ válido.')
 
         is_live = getattr(settings, 'FISCAL_NFSE_GATEWAY_LIVE', False) and amb_str in ('HOMOLOGACAO', 'PRODUCAO')
+        if amb_str == 'PRODUCAO' and not is_live and self._cliente_override is None:
+            raise ValidationError(
+                'Emissão real via Gateway em PRODUÇÃO bloqueada no modo local/homologação: ative FISCAL_NFSE_GATEWAY_LIVE ou selecione ambiente de Homologação/Simulação.'
+            )
         cliente = self._cliente_para_doc(doc, cfg_nfse)
 
         referencia = f'VERTYX-{org.pk}-{doc.pk}-{uuid.uuid4().hex[:8]}'
@@ -247,6 +253,10 @@ class MotorNFSeGateway:
 
         amb_str = str(doc.ambiente or cfg_nfse.get('ambiente') or 'HOMOLOGACAO').upper()
         is_live = getattr(settings, 'FISCAL_NFSE_GATEWAY_LIVE', False) and amb_str in ('HOMOLOGACAO', 'PRODUCAO')
+        if amb_str == 'PRODUCAO' and not is_live and self._cliente_override is None:
+            raise ValidationError(
+                'Emissão real via Gateway em PRODUÇÃO bloqueada no modo local/homologação: ative FISCAL_NFSE_GATEWAY_LIVE ou selecione ambiente de Homologação/Simulação.'
+            )
         cliente = self._cliente_para_doc(doc, cfg_nfse)
         provedor = self._provedor_para_doc(doc)
 
@@ -299,6 +309,10 @@ class MotorNFSeGateway:
 
         amb_str = str(doc.ambiente or cfg_nfse.get('ambiente') or 'HOMOLOGACAO').upper()
         is_live = getattr(settings, 'FISCAL_NFSE_GATEWAY_LIVE', False) and amb_str in ('HOMOLOGACAO', 'PRODUCAO')
+        if amb_str == 'PRODUCAO' and not is_live and self._cliente_override is None:
+            raise ValidationError(
+                'Emissão real via Gateway em PRODUÇÃO bloqueada no modo local/homologação: ative FISCAL_NFSE_GATEWAY_LIVE ou selecione ambiente de Homologação/Simulação.'
+            )
         cliente = self._cliente_para_doc(doc, cfg_nfse)
         provedor = self._provedor_para_doc(doc)
 

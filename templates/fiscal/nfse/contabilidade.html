@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Contabilidade &amp; Exportação Fiscal · NFS-e{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3">
+  {% include "fiscal/nfse/_nav.html" %}
+
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+      <h1 class="h4 mb-0">Relatórios Fiscais &amp; Exportação Contábil</h1>
+      <p class="small text-secondary mb-0">Apuração por período, retenções, notas canceladas/rejeitadas e pacote ZIP para contabilidade.</p>
+    </div>
+    <div class="d-flex gap-2">
+      <a class="btn btn-outline-success btn-sm" href="?inicio={{ inicio }}&fim={{ fim }}&status={{ status_f }}&regime={{ regime_f }}&cliente={{ cliente_f }}&formato=csv"><i class="bi bi-file-earmark-spreadsheet me-1"></i>Exportar CSV Contábil</a>
+      <a class="btn btn-primary btn-sm" href="?inicio={{ inicio }}&fim={{ fim }}&status={{ status_f }}&regime={{ regime_f }}&cliente={{ cliente_f }}&formato=zip"><i class="bi bi-file-zip me-1"></i>Baixar Pacote ZIP (XML + DANFSe + CSV)</a>
+    </div>
+  </div>
+
+  <form method="get" class="card p-2 mb-3">
+    <div class="row g-2 align-items-end">
+      <div class="col-md-2"><label class="small mb-0">Início</label><input type="date" name="inicio" value="{{ inicio }}" class="form-control form-control-sm"></div>
+      <div class="col-md-2"><label class="small mb-0">Fim</label><input type="date" name="fim" value="{{ fim }}" class="form-control form-control-sm"></div>
+      <div class="col-md-2">
+        <label class="small mb-0">Status</label>
+        <select name="status" class="form-select form-select-sm"><option value="">Todos</option><option value="AUTORIZADA" {% if status_f == 'AUTORIZADA' %}selected{% endif %}>Autorizada</option><option value="CANCELADA" {% if status_f == 'CANCELADA' %}selected{% endif %}>Cancelada</option><option value="REJEITADA" {% if status_f == 'REJEITADA' %}selected{% endif %}>Rejeitada</option></select>
+      </div>
+      <div class="col-md-3">
+        <label class="small mb-0">Cliente</label>
+        <select name="cliente" class="form-select form-select-sm"><option value="">Todos</option>{% for c in clientes %}<option value="{{ c.pk }}" {% if cliente_f == c.pk %}selected{% endif %}>{{ c.nome_razao_social }}</option>{% endfor %}</select>
+      </div>
+      <div class="col-md-2">
+        <label class="small mb-0">Regime</label>
+        <select name="regime" class="form-select form-select-sm"><option value="">Todos</option><option value="SIMPLES_NACIONAL" {% if regime_f == 'SIMPLES_NACIONAL' %}selected{% endif %}>Simples</option><option value="LUCRO_PRESUMIDO" {% if regime_f == 'LUCRO_PRESUMIDO' %}selected{% endif %}>Presumido</option><option value="LUCRO_REAL" {% if regime_f == 'LUCRO_REAL' %}selected{% endif %}>Real</option></select>
+      </div>
+      <div class="col-md-1 d-grid"><button class="btn btn-primary btn-sm" type="submit">Filtrar</button></div>
+    </div>
+  </form>
+
+  <div class="row g-2 mb-3 small">
+    <div class="col-md-3"><div class="card p-2"><span>Bruto Autorizado ({{ resumo.qtd_autorizadas }}):</span><strong>R$ {{ resumo.bruto_autorizado|floatformat:2 }}</strong></div></div>
+    <div class="col-md-3"><div class="card p-2"><span>Líquido Autorizado:</span><strong class="text-success">R$ {{ resumo.liquido_autorizado|floatformat:2 }}</strong></div></div>
+    <div class="col-md-3"><div class="card p-2"><span>ISS Apurado / Retido:</span><strong>R$ {{ resumo.iss_apurado|floatformat:2 }} / R$ {{ resumo.iss_retido|floatformat:2 }}</strong></div></div>
+    <div class="col-md-3"><div class="card p-2"><span>Federais + Retenções Totais:</span><strong class="text-warning">R$ {{ resumo.total_retencoes|floatformat:2 }}</strong></div></div>
+  </div>
+
+  <div class="card p-3">
+    <div class="table-responsive">
+      <table class="table table-sm align-middle mb-0">
+        <thead><tr><th>Nº</th><th>Emissão</th><th>Tomador</th><th>Regime</th><th>Status</th><th>Bruto</th><th>ISS Ret.</th><th>Fed.</th><th>Líquido</th></tr></thead>
+        <tbody>
+          {% for n in notas %}
+          <tr>
+            <td><strong>{{ n.numero|default:n.pk }}</strong></td>
+            <td class="small">{{ n.criado_em|date:"d/m/Y" }}</td>
+            <td class="small">{{ n.cliente.nome_razao_social|default:"-" }}</td>
+            <td class="small">{{ n.detalhesnfse.regime_tributario|default:"-" }}</td>
+            <td><span class="badge {% if n.status == 'AUTORIZADA' %}text-bg-success{% else %}text-bg-secondary{% endif %}">{{ n.get_status_display }}</span></td>
+            <td>R$ {{ n.valor|floatformat:2 }}</td>
+            <td class="small">R$ {{ n.detalhesnfse.valor_iss_retido|default:"0.00"|floatformat:2 }}</td>
+            <td class="small">R$ {{ n.detalhesnfse.valor_irrf|default:"0.00"|floatformat:2 }}</td>
+            <td class="fw-bold">R$ {{ n.detalhesnfse.valor_liquido|default:n.valor|floatformat:2 }}</td>
+          </tr>
+          {% empty %}<tr><td colspan="9" class="text-center text-secondary py-3">Sem registros contábeis para os filtros selecionados.</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

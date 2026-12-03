@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Configurações Tributárias · NFS-e{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3">
+  {% include "fiscal/nfse/_nav.html" %}
+
+  <div class="row g-3">
+    <div class="col-lg-5">
+      <div class="card p-3">
+        <h1 class="h5 mb-3">Nova Regra / Perfil Tributário</h1>
+        <form method="post" class="d-grid gap-2">
+          {% csrf_token %}
+          <input type="text" name="nome" class="form-control form-control-sm" required placeholder="Nome do perfil (ex.: Simples Anexo III / Contratos Públicos)">
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="small mb-0">Estabelecimento</label>
+              <select name="estabelecimento_id" class="form-select form-select-sm"><option value="">Todas as filiais</option>{% for e in estabelecimentos %}<option value="{{ e.pk }}">{{ e.nome }}</option>{% endfor %}</select>
+            </div>
+            <div class="col-6">
+              <label class="small mb-0">Regime Tributário</label>
+              <select name="regime_tributario" class="form-select form-select-sm">
+                <option value="SIMPLES_NACIONAL">Simples Nacional</option>
+                <option value="MEI">MEI</option>
+                <option value="LUCRO_PRESUMIDO">Lucro Presumido</option>
+                <option value="LUCRO_REAL">Lucro Real</option>
+              </select>
+            </div>
+            <div class="col-6">
+              <label class="small mb-0">Tipo de Operação</label>
+              <select name="tipo_operacao" class="form-select form-select-sm">
+                <option value="GERAL">Geral</option>
+                <option value="CONTRATO_PUBLICO">Contrato Público</option>
+                <option value="CONTRATO_PRIVADO">Contrato Privado</option>
+                <option value="MANUTENCAO">Manutenção / Assistência</option>
+                <option value="CONSULTORIA">Consultoria</option>
+              </select>
+            </div>
+            <div class="col-6"><label class="small mb-0">CNAE</label><input type="text" name="cnae" class="form-control form-control-sm" placeholder="Ex.: 3312103"></div>
+          </div>
+          <div class="row g-2">
+            <div class="col-3"><label class="small mb-0">ISS %</label><input type="text" name="aliquota_iss" value="5.00" class="form-control form-control-sm"></div>
+            <div class="col-3"><label class="small mb-0">IRRF %</label><input type="text" name="aliquota_irrf" value="0.00" class="form-control form-control-sm"></div>
+            <div class="col-3"><label class="small mb-0">INSS %</label><input type="text" name="aliquota_inss" value="0.00" class="form-control form-control-sm"></div>
+            <div class="col-3"><label class="small mb-0">CSLL %</label><input type="text" name="aliquota_csll" value="0.00" class="form-control form-control-sm"></div>
+            <div class="col-3"><label class="small mb-0">PIS %</label><input type="text" name="aliquota_pis" value="0.00" class="form-control form-control-sm"></div>
+            <div class="col-3"><label class="small mb-0">COFINS %</label><input type="text" name="aliquota_cofins" value="0.00" class="form-control form-control-sm"></div>
+            <div class="col-3"><label class="small mb-0">IBS %</label><input type="text" name="aliquota_ibs" value="0.10" class="form-control form-control-sm"></div>
+            <div class="col-3"><label class="small mb-0">CBS %</label><input type="text" name="aliquota_cbs" value="0.90" class="form-control form-control-sm"></div>
+          </div>
+          <div class="d-flex flex-wrap gap-3 small">
+            <label><input type="checkbox" name="iss_retido_padrao" value="1"> ISS Retido Padrão</label>
+            <label><input type="checkbox" name="reter_iss_orgao_publico" value="1" checked> Reter ISS Órgãos Públicos</label>
+            <label><input type="checkbox" name="aplicar_ibscbs_reforma" value="1" checked> Aplicar IBS/CBS</label>
+            <label><input type="checkbox" name="padrao" value="1"> Regra Padrão</label>
+          </div>
+          <button class="btn btn-primary btn-sm" type="submit" {% if not can_config %}disabled{% endif %}>Salvar Configuração Tributária</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="col-lg-7">
+      <div class="card p-3">
+        <h2 class="h5 mb-3">Perfis Tributários Individualizados</h2>
+        <div class="table-responsive">
+          <table class="table table-sm align-middle mb-0">
+            <thead><tr><th>Perfil</th><th>Regime / Operação</th><th>ISS</th><th>Federais</th><th>IBS/CBS</th><th class="text-end">Padrão</th></tr></thead>
+            <tbody>
+              {% for r in regras %}
+              <tr>
+                <td><strong>{{ r.nome }}</strong><div class="small text-secondary">{{ r.estabelecimento.nome|default:"Todas filiais" }} · CNAE {{ r.cnae|default:"-" }}</div></td>
+                <td class="small">{{ r.get_regime_tributario_display }}<div class="text-secondary">{{ r.get_tipo_operacao_display }}</div></td>
+                <td>{{ r.aliquota_iss|floatformat:2 }}% {% if r.iss_retido_padrao %}<span class="badge text-bg-warning">Ret.</span>{% endif %}</td>
+                <td class="small">IR {{ r.aliquota_irrf|floatformat:2 }}% · INSS {{ r.aliquota_inss|floatformat:2 }}% · CSRF {{ r.aliquota_pis|floatformat:2 }}/{{ r.aliquota_cofins|floatformat:2 }}/{{ r.aliquota_csll|floatformat:2 }}%</td>
+                <td class="small">{% if r.aplicar_ibscbs_reforma %}{{ r.aliquota_ibs|floatformat:2 }}% / {{ r.aliquota_cbs|floatformat:2 }}%{% else %}Dispensado{% endif %}</td>
+                <td class="text-end">
+                  {% if r.padrao %}<span class="badge text-bg-success">Padrão</span>
+                  {% elif can_config %}<form method="post" class="d-inline">{% csrf_token %}<input type="hidden" name="acao" value="padrao"><input type="hidden" name="pk" value="{{ r.pk }}"><button class="btn btn-xs btn-outline-primary" type="submit">Definir</button></form>{% endif %}
+                </td>
+              </tr>
+              {% empty %}<tr><td colspan="6" class="text-center text-secondary py-3">Nenhuma regra cadastrada; crie ao lado conforme o regime da empresa.</td></tr>{% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

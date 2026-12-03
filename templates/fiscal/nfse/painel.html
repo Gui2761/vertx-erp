@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block title %}Painel Fiscal · NFS-e{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3">
+  {% include "fiscal/nfse/_nav.html" %}
+
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <div>
+      <h1 class="h4 mb-0">Painel Fiscal de NFS-e</h1>
+      <p class="small text-secondary mb-0">
+        Prestador: <strong>{{ prestador.razao_social|default:"Configure a empresa" }}</strong> ·
+        Motor: <span class="badge text-bg-info">{{ cfg_nfse.motor|default:"NFSE_ADN" }}</span> ·
+        Ambiente: <span class="badge {% if cfg_nfse.ambiente == 'PRODUCAO' %}text-bg-success{% else %}text-bg-warning{% endif %}">{{ cfg_nfse.ambiente|default:"HOMOLOGACAO" }}</span> ·
+        A1: {% if cert_status.tem_certificado %}<span class="badge text-bg-success">Certificado Ativo</span>{% else %}<span class="badge text-bg-secondary">Não enviado</span>{% endif %}
+      </p>
+    </div>
+    {% if can_emit %}
+    <div class="d-flex gap-2">
+      <a class="btn btn-info btn-sm text-dark fw-semibold" href="{% url 'operacao:nfse_nova' %}"><i class="bi bi-plus-lg me-1"></i>Nova NFS-e</a>
+      <a class="btn btn-outline-primary btn-sm" href="{% url 'operacao:nfse_simplificada' %}"><i class="bi bi-lightning-charge me-1"></i>Emissão Simplificada</a>
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- Filtros -->
+  <form method="get" class="card p-2 mb-3">
+    <div class="row g-2 align-items-end">
+      <div class="col-md-2"><label class="form-label small mb-0">Início</label><input type="date" name="inicio" value="{{ inicio|date:'Y-m-d' }}" class="form-control form-control-sm"></div>
+      <div class="col-md-2"><label class="form-label small mb-0">Fim</label><input type="date" name="fim" value="{{ fim|date:'Y-m-d' }}" class="form-control form-control-sm"></div>
+      <div class="col-md-2">
+        <label class="form-label small mb-0">Ambiente</label>
+        <select name="ambiente" class="form-select form-select-sm">
+          <option value="">Todos</option>
+          <option value="PRODUCAO" {% if filtro_ambiente == 'PRODUCAO' %}selected{% endif %}>Produção</option>
+          <option value="HOMOLOGACAO" {% if filtro_ambiente == 'HOMOLOGACAO' %}selected{% endif %}>Homologação</option>
+          <option value="SIMULACAO" {% if filtro_ambiente == 'SIMULACAO' %}selected{% endif %}>Simulação</option>
+        </select>
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small mb-0">Cliente</label>
+        <select name="cliente" class="form-select form-select-sm">
+          <option value="">Todos os clientes</option>
+          {% for c in clientes %}<option value="{{ c.pk }}" {% if filtro_cliente == c.pk %}selected{% endif %}>{{ c.nome_razao_social }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-2">
+        <label class="form-label small mb-0">Contrato</label>
+        <select name="contrato" class="form-select form-select-sm">
+          <option value="">Todos</option>
+          {% for ctr in contratos %}<option value="{{ ctr.pk }}" {% if filtro_contrato == ctr.pk %}selected{% endif %}>{{ ctr.numero }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-md-1 d-grid"><button class="btn btn-primary btn-sm" type="submit">Filtrar</button></div>
+    </div>
+  </form>
+
+  <!-- 10 KPIs -->
+  <div class="row g-2 mb-3">
+    <div class="col-6 col-md-3 col-xl-2"><div class="card p-2 h-100"><div class="small text-secondary">Notas Emitidas</div><div class="fs-5 fw-bold text-success">{{ kpis.notas_emitidas }}</div></div></div>
+    <div class="col-6 col-md-3 col-xl-2"><div class="card p-2 h-100"><div class="small text-secondary">Faturamento Bruto</div><div class="fs-5 fw-bold">R$ {{ kpis.faturamento_bruto|floatformat:2 }}</div></div></div>
+    <div class="col-6 col-md-3 col-xl-2"><div class="card p-2 h-100"><div class="small text-secondary">Faturamento Líquido</div><div class="fs-5 fw-bold text-info">R$ {{ kpis.faturamento_liquido|floatformat:2 }}</div></div></div>
+    <div class="col-6 col-md-3 col-xl-2"><div class="card p-2 h-100"><div class="small text-secondary">Impostos / Retenções</div><div class="fw-bold">R$ {{ kpis.total_impostos|floatformat:2 }}</div><div class="small text-secondary">Ret: R$ {{ kpis.total_retencoes|floatformat:2 }}</div></div></div>
+    <div class="col-6 col-md-3 col-xl-2"><div class="card p-2 h-100"><div class="small text-secondary">Pendentes / Rascunhos</div><div class="fs-5 fw-bold text-warning">{{ kpis.notas_pendentes }}</div></div></div>
+    <div class="col-6 col-md-3 col-xl-2"><div class="card p-2 h-100"><div class="small text-secondary">Rejeitadas / Canceladas</div><div class="fw-bold"><span class="text-danger">{{ kpis.notas_rejeitadas }} Rej.</span> · <span class="text-secondary">{{ kpis.notas_canceladas }} Canc.</span></div></div></div>
+  </div>
+  <div class="row g-2 mb-4">
+    <div class="col-md-4"><div class="card p-3 h-100"><div class="small text-secondary">Faturamento por Contratos (Período)</div><div class="fs-5 fw-bold">R$ {{ kpis.faturamento_contratos|floatformat:2 }}</div><div class="small text-secondary">{{ kpis.contratos_faturados_mes }}/{{ kpis.contratos_ativos }} ativos faturados no mês ({{ kpis.contratos_pendentes_mes }} pendente(s))</div></div></div>
+    <div class="col-md-4"><div class="card p-3 h-100"><div class="small text-secondary">Aguardando Recebimento (Financeiro)</div><div class="fs-5 fw-bold text-warning">R$ {{ kpis.valor_aguardando_recebimento|floatformat:2 }}</div><div class="small text-secondary">{{ kpis.qtd_aguardando_recebimento }} nota(s) em aberto</div></div></div>
+    <div class="col-md-4"><div class="card p-3 h-100"><div class="small text-secondary">Total Recebido no Período</div><div class="fs-5 fw-bold text-success">R$ {{ kpis.valor_recebido|floatformat:2 }}</div><div class="small text-secondary">Integrado a Contas a Receber</div></div></div>
+  </div>
+
+  <div class="row g-3">
+    <div class="col-lg-8">
+      <div class="card p-3 h-100">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <h2 class="h6 mb-0">Últimas NFS-e</h2>
+          <a href="{% url 'operacao:nfse_notas' %}" class="small">Ver todas &rarr;</a>
+        </div>
+        <div class="table-responsive">
+          <table class="table table-sm align-middle mb-0">
+            <thead><tr><th>Nº / Ref</th><th>Tomador</th><th>Status</th><th>Bruto</th><th>Líquido</th><th class="text-end">Ações</th></tr></thead>
+            <tbody>
+              {% for n in ultimas_notas %}
+              <tr>
+                <td><strong>{{ n.numero|default:"Rascunho" }}</strong><div class="small text-secondary">#{{ n.pk }} · {{ n.ambiente }}</div></td>
+                <td>{{ n.cliente.nome_razao_social|default:"-" }}</td>
+                <td><span class="badge {% if n.status == 'AUTORIZADA' %}text-bg-success{% elif n.status == 'RASCUNHO' %}text-bg-warning{% elif n.status == 'REJEITADA' %}text-bg-danger{% else %}text-bg-secondary{% endif %}">{{ n.get_status_display }}</span></td>
+                <td>R$ {{ n.valor|floatformat:2 }}</td>
+                <td>R$ {% if n.detalhesnfse and n.detalhesnfse.valor_liquido %}{{ n.detalhesnfse.valor_liquido|floatformat:2 }}{% else %}{{ n.valor|floatformat:2 }}{% endif %}</td>
+                <td class="text-end">
+                  {% if n.status == 'RASCUNHO' %}
+                    <a class="btn btn-xs btn-outline-info" href="{% url 'operacao:nfse_editar' n.pk %}">Editar</a>
+                  {% endif %}
+                  <a class="btn btn-xs btn-outline-primary" href="{% url 'operacao:nfse_previa' n.pk %}">Abrir</a>
+                </td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="6" class="text-center text-secondary py-3">Nenhuma NFS-e registrada no período.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-4">
+      <div class="card p-3 mb-3">
+        <h2 class="h6 mb-2 text-warning"><i class="bi bi-pencil-square me-1"></i>Rascunhos Pendentes ({{ rascunhos_recentes|length }})</h2>
+        {% for r in rascunhos_recentes %}
+        <div class="d-flex justify-content-between align-items-center py-1 border-bottom border-secondary border-opacity-10">
+          <div class="small"><strong>#{{ r.pk }}</strong> · {{ r.cliente.nome_razao_social|default:"Sem cliente" }} (R$ {{ r.valor }})</div>
+          <a class="btn btn-xs btn-info text-dark" href="{% url 'operacao:nfse_editar' r.pk %}">Continuar</a>
+        </div>
+        {% empty %}
+        <div class="small text-secondary">Nenhum rascunho pendente.</div>
+        {% endfor %}
+      </div>
+
+      <div class="card p-3">
+        <h2 class="h6 mb-2 text-danger"><i class="bi bi-exclamation-octagon me-1"></i>Notas Rejeitadas ({{ rejeitadas_recentes|length }})</h2>
+        {% for rj in rejeitadas_recentes %}
+        <div class="d-flex justify-content-between align-items-center py-1 border-bottom border-secondary border-opacity-10">
+          <div class="small"><strong>#{{ rj.pk }}</strong> · {{ rj.detalhesnfse.motivo_rejeicao|default:"Rejeitada"|truncatechars:50 }}</div>
+          <a class="btn btn-xs btn-warning text-dark" href="{% url 'operacao:nfse_corrigir' rj.pk %}">Corrigir</a>
+        </div>
+        {% empty %}
+        <div class="small text-secondary">Nenhuma nota rejeitada no período.</div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

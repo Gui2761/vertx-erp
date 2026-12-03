@@ -97,50 +97,28 @@
       </div>
     </div>
 
-    <!-- NFS-e Universal (Serviços · Todos os Municípios + Contingência RPS) -->
+    <!-- NFS-e Fluxo Guiado Completo (Substitui transmissão direta sem conferência) -->
     <div class="col-lg-4">
       <div class="card h-100 p-3">
         <div class="d-flex align-items-center justify-content-between mb-2">
           <div>
             <span class="badge text-bg-info mb-1">{{ nfse_cfg.motor|default:"NFSE_ADN" }} · {{ nfse_cfg.ambiente|default:"HOMOLOGACAO" }}</span>
-            <h2 class="h5 mb-0"><i class="bi bi-wrench-adjustable me-1"></i>NFS-e · Serviços</h2>
+            <h2 class="h5 mb-0"><i class="bi bi-wrench-adjustable me-1"></i>NFS-e · Emissão Guiada</h2>
           </div>
           <span class="badge rounded-pill {% if nfse_cfg.ambiente == 'PRODUCAO' %}text-bg-success{% else %}text-bg-warning{% endif %}">
             {% if nfse_cfg.ambiente == 'PRODUCAO' %}Produção{% else %}Homologação / RPS{% endif %}
           </span>
         </div>
-        <p class="small text-secondary mb-3">Emissão em qualquer município via Padrão Nacional (SEFIN/ADN mTLS A1) ou Gateway (Nuvem Fiscal / Focus NFe), com DANFSE PDF e contingência RPS.</p>
-        <form method="post" class="d-grid gap-2">
-          {% csrf_token %}
-          <input type="hidden" name="acao" value="emitir_nfse">
-          <select class="form-select form-select-sm" name="estabelecimento_id" required>
-            {% for e in estabelecimentos %}<option value="{{ e.pk }}">{{ e.nome }}</option>{% endfor %}
-          </select>
-          <select class="form-select form-select-sm" name="cliente_id" required>
-            {% for c in clientes %}<option value="{{ c.pk }}">{{ c.nome_razao_social }} ({{ c.cpf_cnpj|default:'S/ Doc' }})</option>{% empty %}<option value="">Cadastre um cliente antes</option>{% endfor %}
-          </select>
-          <input class="form-control form-control-sm" type="text" name="descricao" value="{{ nfse_cfg.natureza_operacao_nfse|default:'Manutenção preventiva e calibração técnica' }}" required>
-          <div class="row g-2">
-            <div class="col-3"><input class="form-control form-control-sm" type="text" name="valor" value="480.00" placeholder="Valor R$" title="Valor do Serviço" required></div>
-            <div class="col-3"><input class="form-control form-control-sm" type="text" name="aliquota_iss" value="{{ nfse_cfg.aliquota_iss|default:'5.00' }}" placeholder="ISS %" title="Alíquota ISS (%)"></div>
-            <div class="col-3"><input class="form-control form-control-sm" type="text" name="codigo_servico" value="{{ nfse_cfg.codigo_servico_padrao|default:'01.07.01' }}" placeholder="LC116/NBS" title="Código Serviço"></div>
-            <div class="col-3"><input class="form-control form-control-sm" type="text" name="municipio" value="{{ nfse_cfg.municipio_ibge|default:'2800308' }}" placeholder="IBGE" title="Código IBGE 7 dígitos"></div>
+        <p class="small text-secondary mb-3">A emissão de NFS-e agora segue o fluxo profissional completo: Rascunho &rarr; Conferência de Tomador, Contratos, Dados Bancários, Retenções &rarr; Prévia sem validade fiscal &rarr; Confirmação explícita.</p>
+        <div class="d-grid gap-2 mt-auto">
+          <a class="btn btn-info btn-sm text-dark fw-semibold" href="{% url 'operacao:nfse_nova' %}"><i class="bi bi-file-earmark-plus me-1"></i>Nova NFS-e (Completa)</a>
+          <a class="btn btn-outline-info btn-sm" href="{% url 'operacao:nfse_simplificada' %}"><i class="bi bi-lightning-charge me-1"></i>Emissão Simplificada (Recorrente)</a>
+          <a class="btn btn-outline-primary btn-sm" href="{% url 'operacao:nfse_contratos' %}"><i class="bi bi-file-earmark-text me-1"></i>Faturamento de Contratos &amp; OS</a>
+          <div class="d-flex gap-2">
+            <a class="btn btn-outline-secondary btn-sm flex-fill" href="{% url 'operacao:nfse_painel' %}"><i class="bi bi-speedometer2 me-1"></i>Painel Fiscal</a>
+            <a class="btn btn-outline-secondary btn-sm flex-fill" href="{% url 'operacao:nfse_notas' %}?status=RASCUNHO"><i class="bi bi-pencil-square me-1"></i>Rascunhos</a>
           </div>
-          <select class="form-select form-select-sm" name="modo_nfse">
-            <option value="REAL_CONFIGURADO">Transmitir pelo Motor Configurado ({{ nfse_cfg.motor|default:"NFSE_ADN" }})</option>
-            <option value="ADN_AUTO">ADN Online (Fallback automático para RPS em falha)</option>
-            <option value="CONTINGENCIA_RPS">Forçar Contingência RPS Offline (Provisório)</option>
-          </select>
-          <div class="form-check form-switch small">
-            <input class="form-check-input" type="checkbox" name="simular_falha_adn" value="1" id="simFalhaADN">
-            <label class="form-check-label" for="simFalhaADN">Simular queda do webservice ADN (testa fallback automático)</label>
-          </div>
-          <select class="form-select form-select-sm" name="regime_transicao">
-            {% for key, cfg in regimes.items %}<option value="{{ key }}">{{ cfg.label }}</option>{% endfor %}
-            <option value="SEM_RTC">Sem grupos CBS/IBS</option>
-          </select>
-          <button class="btn btn-info btn-sm text-dark fw-semibold" type="submit"><i class="bi bi-send-check me-1"></i>Emitir NFS-e Oficial / RPS</button>
-        </form>
+        </div>
       </div>
     </div>
 
@@ -280,7 +258,12 @@
                     {% elif d.tipo == 'NFSE' %}
                     <a class="btn btn-xs btn-outline-primary" style="font-size:.75rem;padding:.15rem .45rem;" href="{% url 'operacao:nfse_danfse' d.pk %}" target="_blank">DANFSE PDF</a>
                     <a class="btn btn-xs btn-outline-secondary" style="font-size:.75rem;padding:.15rem .45rem;" href="{% url 'operacao:nfse_xml' d.pk %}" target="_blank">XML</a>
-                    {% if d.status == 'CONTINGENCIA' %}
+                    {% if d.status == 'RASCUNHO' %}
+                    <a class="btn btn-xs btn-info text-dark" style="font-size:.75rem;padding:.15rem .45rem;" href="{% url 'operacao:nfse_editar' d.pk %}">Editar Rascunho</a>
+                    <a class="btn btn-xs btn-outline-primary" style="font-size:.75rem;padding:.15rem .45rem;" href="{% url 'operacao:nfse_previa' d.pk %}">Prévia / Emitir</a>
+                    {% elif d.status == 'REJEITADA' %}
+                    <a class="btn btn-xs btn-warning text-dark" style="font-size:.75rem;padding:.15rem .45rem;" href="{% url 'operacao:nfse_corrigir' d.pk %}">Corrigir / Reemitir</a>
+                    {% elif d.status == 'CONTINGENCIA' %}
                     <form method="post" class="d-inline">
                       {% csrf_token %}
                       <input type="hidden" name="acao" value="sincronizar_nfse">

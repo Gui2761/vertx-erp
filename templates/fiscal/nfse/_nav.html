@@ -1,0 +1,16 @@
+<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 pb-2 border-bottom border-secondary border-opacity-25">
+  <div class="d-flex flex-wrap gap-1">
+    <a class="btn btn-sm {% if request.resolver_match.url_name == 'nfse_painel' %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="{% url 'operacao:nfse_painel' %}"><i class="bi bi-speedometer2 me-1"></i>Painel Fiscal</a>
+    <a class="btn btn-sm {% if request.resolver_match.url_name == 'nfse_nova' %}btn-primary{% else %}btn-outline-info{% endif %}" href="{% url 'operacao:nfse_nova' %}"><i class="bi bi-file-earmark-plus me-1"></i>Nova NFS-e</a>
+    <a class="btn btn-sm {% if request.resolver_match.url_name == 'nfse_simplificada' %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="{% url 'operacao:nfse_simplificada' %}"><i class="bi bi-lightning-charge me-1"></i>Simplificada</a>
+    <a class="btn btn-sm {% if request.resolver_match.url_name == 'nfse_contratos' %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="{% url 'operacao:nfse_contratos' %}"><i class="bi bi-file-earmark-text me-1"></i>Contratos</a>
+    <a class="btn btn-sm {% if status_filtro == 'AUTORIZADA' %}btn-success{% else %}btn-outline-secondary{% endif %}" href="{% url 'operacao:nfse_notas' %}?status=AUTORIZADA">Emitidas</a>
+    <a class="btn btn-sm {% if status_filtro == 'RASCUNHO' %}btn-warning text-dark{% else %}btn-outline-secondary{% endif %}" href="{% url 'operacao:nfse_notas' %}?status=RASCUNHO">Rascunhos</a>
+    <a class="btn btn-sm {% if status_filtro == 'REJEITADA' %}btn-danger{% else %}btn-outline-secondary{% endif %}" href="{% url 'operacao:nfse_notas' %}?status=REJEITADA">Rejeitadas</a>
+    <a class="btn btn-sm {% if status_filtro == 'CANCELADA' %}btn-secondary{% else %}btn-outline-secondary{% endif %}" href="{% url 'operacao:nfse_notas' %}?status=CANCELADA">Canceladas</a>
+    <a class="btn btn-sm {% if request.resolver_match.url_name == 'nfse_modelos' %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="{% url 'operacao:nfse_modelos' %}">Modelos</a>
+    <a class="btn btn-sm {% if request.resolver_match.url_name == 'nfse_tributacao' %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="{% url 'operacao:nfse_tributacao' %}">Tributação</a>
+    <a class="btn btn-sm {% if request.resolver_match.url_name == 'nfse_contabilidade' %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="{% url 'operacao:nfse_contabilidade' %}">Contabilidade</a>
+    <a class="btn btn-sm btn-outline-secondary" href="{% url 'operacao:fiscal_configuracao' %}"><i class="bi bi-sliders me-1"></i>Integrações</a>
+  </div>
+</div>

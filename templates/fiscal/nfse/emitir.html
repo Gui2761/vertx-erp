@@ -1,0 +1,339 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}{% if doc %}Editar Rascunho NFS-e #{{ doc.pk }}{% else %}Nova NFS-e{% endif %}{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3">
+  {% include "fiscal/nfse/_nav.html" %}
+
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <div>
+      <span class="badge {% if modo_tela == 'SIMPLIFICADA' %}text-bg-success{% else %}text-bg-info{% endif %} mb-1" id="nfseModoBadge">
+        {% if modo_tela == 'SIMPLIFICADA' %}Emissão Simplificada · Cliente com Cadastro Completo{% else %}Emissão Completa · Conferência &amp; Cadastro Fiscal{% endif %}
+      </span>
+      <h1 class="h4 mb-0">
+        {% if doc and doc.substitui_documento %}Substituir NFS-e #{{ doc.substitui_documento.numero|default:doc.substitui_documento.pk }} (Rascunho #{{ doc.pk }})
+        {% elif doc %}Editar Rascunho NFS-e #{{ doc.pk }}
+        {% else %}Emissão Guiada de NFS-e{% endif %}
+      </h1>
+    </div>
+    <div class="d-flex gap-2">
+      {% if modo_tela == 'SIMPLIFICADA' %}
+      <button type="button" class="btn btn-outline-warning btn-sm" id="btnModoCompleto"><i class="bi bi-arrows-fullscreen me-1"></i>Editar dados completos</button>
+      {% else %}
+      <a class="btn btn-outline-secondary btn-sm" href="{% url 'operacao:nfse_simplificada' %}{% if cliente_sel %}?cliente={{ cliente_sel.pk }}{% endif %}">Modo Simplificado</a>
+      {% endif %}
+      <a class="btn btn-outline-secondary btn-sm" href="{% url 'operacao:nfse_painel' %}">Voltar ao Painel</a>
+    </div>
+  </div>
+
+  {% if cliente_pendentes %}
+  <div class="alert alert-warning small">
+    <strong>Cadastro fiscal do cliente incompleto para NFS-e:</strong> preencha os campos pendentes abaixo (
+    {% for c, rotulo in cliente_pendentes %}<span class="badge text-bg-dark">{{ rotulo }}</span> {% endfor %}
+    ). Marque "Salvar no cadastro permanente" para não precisar preencher novamente.
+  </div>
+  {% endif %}
+
+  {% if iniciais.duplicatas_contrato %}
+  <div class="alert alert-danger small">
+    <i class="bi bi-exclamation-triangle-fill me-1"></i>
+    <strong>Alerta de Duplicidade de Contrato:</strong> Já existem notas ativas nesta competência para este contrato
+    ({% for d in iniciais.duplicatas_contrato %}#{{ d.numero|default:d.pk }} ({{ d.get_status_display }}){% if not forloop.last %}, {% endif %}{% endfor %}).
+  </div>
+  {% endif %}
+  <div class="alert alert-danger small d-none" id="alertaDuplicidadeContrato"></div>
+
+  <form method="post" id="formNfseEmissor" class="row g-3"
+        data-url-cnpj="{% url 'operacao:nfse_api_cnpj' %}"
+        data-url-cep="{% url 'operacao:nfse_api_cep' %}"
+        data-url-cliente="{% url 'operacao:nfse_api_cliente' 0 %}"
+        data-url-contrato="{% url 'operacao:nfse_api_contrato' 0 %}"
+        data-url-calcular="{% url 'operacao:nfse_api_calcular' %}">
+    {% csrf_token %}
+    <input type="hidden" name="modo_tela" id="inputModoTela" value="{{ modo_tela }}">
+
+    <!-- Coluna Principal -->
+    <div class="col-lg-8 d-grid gap-3">
+      <!-- Modelos & Estabelecimento -->
+      <div class="card p-3">
+        <div class="row g-2 align-items-end">
+          <div class="col-md-4">
+            <label class="form-label small fw-bold">Empresa / Filial Emissora</label>
+            <select name="estabelecimento_id" class="form-select form-select-sm" required>
+              {% for e in estabelecimentos %}<option value="{{ e.pk }}" {% if estab_sel and estab_sel.pk == e.pk %}selected{% endif %}>{{ e.nome }} ({{ e.cnpj|default:"S/ CNPJ" }})</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small fw-bold">Modelo de Emissão Recorrente</label>
+            <select name="modelo_id" id="selectModelo" class="form-select form-select-sm" onchange="if(this.value) window.location='{% url 'operacao:nfse_nova' %}?modelo='+this.value;">
+              <option value="">-- Sem modelo / livre --</option>
+              {% for mod in modelos %}<option value="{{ mod.pk }}" {% if modelo_sel and modelo_sel.pk == mod.pk %}selected{% endif %}>{{ mod.nome }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small fw-bold">Ambiente de Emissão</label>
+            <select name="ambiente_override" class="form-select form-select-sm">
+              <option value="">Padrão configurado ({{ cfg_nfse.ambiente|default:"HOMOLOGACAO" }})</option>
+              <option value="HOMOLOGACAO" {% if doc and doc.ambiente == 'HOMOLOGACAO' %}selected{% endif %}>Homologação (Testes)</option>
+              <option value="SIMULACAO" {% if doc and doc.ambiente == 'SIMULACAO' %}selected{% endif %}>Simulação Local</option>
+              <option value="PRODUCAO" {% if doc and doc.ambiente == 'PRODUCAO' %}selected{% endif %}>Produção (Validade Fiscal)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- Dados do Prestador (Colapsado no Simplificado) -->
+      <div class="card p-3 {% if modo_tela == 'SIMPLIFICADA' %}d-none{% endif %} nfse-bloco-completo">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <h2 class="h6 mb-0"><i class="bi bi-building me-1"></i>1. Prestador de Serviços</h2>
+          <a href="{% url 'operacao:fiscal_configuracao' %}" class="small">Configurar em Empresa/Fiscal</a>
+        </div>
+        <div class="row g-2 small text-secondary">
+          <div class="col-md-6"><strong>Razão Social:</strong> {{ prestador.razao_social }} ({{ prestador.nome_fantasia }})</div>
+          <div class="col-md-3"><strong>CNPJ:</strong> {{ prestador.cnpj|default:"-" }}</div>
+          <div class="col-md-3"><strong>IM:</strong> {{ prestador.inscricao_municipal|default:"-" }}</div>
+          <div class="col-md-6"><strong>Endereço:</strong> {{ prestador.logradouro }}, {{ prestador.numero }} - {{ prestador.bairro }} - CEP {{ prestador.cep }}</div>
+          <div class="col-md-3"><strong>Município/IBGE:</strong> {{ prestador.municipio }}/{{ prestador.uf }} ({{ prestador.codigo_ibge }})</div>
+          <div class="col-md-3"><strong>Regime/CNAE:</strong> {{ prestador.regime_tributario }} · {{ prestador.cnae|default:"-" }}</div>
+        </div>
+      </div>
+
+      <!-- Tomador de Serviços -->
+      <div class="card p-3">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+          <h2 class="h6 mb-0"><i class="bi bi-person-vcard me-1"></i>2. Tomador de Serviços (Cliente)</h2>
+          <div class="form-check form-switch small">
+            <input class="form-check-input" type="checkbox" name="atualizar_cliente_permanente" value="1" id="chkAtualizarCliente" checked>
+            <label class="form-check-label" for="chkAtualizarCliente">Salvar alterações no cadastro permanente do cliente</label>
+          </div>
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col-md-8">
+            <label class="form-label small mb-0">Selecionar Cliente Cadastrado (ou deixe em branco para novo cliente abaixo)</label>
+            <select name="cliente_id" id="selectCliente" class="form-select form-select-sm">
+              <option value="">+ Cadastrar Novo Tomador Nesta Nota</option>
+              {% for c in clientes %}
+              <option value="{{ c.pk }}" {% if cliente_sel and cliente_sel.pk == c.pk %}selected{% endif %}>
+                {{ c.nome_razao_social }} · {{ c.cpf_cnpj }} {% if not c.cadastro_fiscal_nfse_completo %}[Cadastro Incompleto]{% endif %}
+              </option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-4 d-flex align-items-end gap-1">
+            <div class="form-check small">
+              <input class="form-check-input" type="checkbox" name="tomador_orgao_publico" value="1" id="chkOrgaoPublico" {% if tomador_form.orgao_publico %}checked{% endif %}>
+              <label class="form-check-label" for="chkOrgaoPublico">Órgão Público</label>
+            </div>
+          </div>
+        </div>
+
+        <div id="blocoTomadorCompleto" class="{% if modo_tela == 'SIMPLIFICADA' and cliente_sel and cliente_sel.cadastro_fiscal_nfse_completo %}d-none{% endif %} nfse-bloco-completo mt-2 pt-2 border-top border-secondary border-opacity-25">
+          <div class="row g-2">
+            <div class="col-md-4">
+              <label class="form-label small mb-0">CPF ou CNPJ *</label>
+              <div class="input-group input-group-sm">
+                <input type="text" name="tomador_cpf_cnpj" id="tomadorCpfCnpj" value="{{ tomador_form.cpf_cnpj|default:'' }}" class="form-control" placeholder="00.000.000/0000-00">
+                <button type="button" class="btn btn-outline-info" id="btnConsultarCnpj" title="Consultar Receita/BrasilAPI">Buscar CNPJ</button>
+              </div>
+            </div>
+            <div class="col-md-5"><label class="form-label small mb-0">Razão Social / Nome Completo *</label><input type="text" name="tomador_nome_razao_social" id="tomadorRazao" value="{{ tomador_form.nome_razao_social|default:'' }}" class="form-control form-control-sm"></div>
+            <div class="col-md-3"><label class="form-label small mb-0">Nome Fantasia</label><input type="text" name="tomador_nome_fantasia" id="tomadorFantasia" value="{{ tomador_form.nome_fantasia|default:'' }}" class="form-control form-control-sm"></div>
+            <div class="col-md-3"><label class="form-label small mb-0">Inscrição Municipal</label><input type="text" name="tomador_inscricao_municipal" id="tomadorIM" value="{{ tomador_form.inscricao_municipal|default:'' }}" class="form-control form-control-sm"></div>
+            <div class="col-md-3"><label class="form-label small mb-0">Inscrição Estadual</label><input type="text" name="tomador_inscricao_estadual" id="tomadorIE" value="{{ tomador_form.inscricao_estadual|default:'' }}" class="form-control form-control-sm"></div>
+            <div class="col-md-3"><label class="form-label small mb-0">Telefone</label><input type="text" name="tomador_telefone" id="tomadorFone" value="{{ tomador_form.telefone|default:'' }}" class="form-control form-control-sm"></div>
+            <div class="col-md-3"><label class="form-label small mb-0">E-mail Fiscal / Entrega</label><input type="email" name="tomador_email" id="tomadorEmail" value="{{ tomador_form.email|default:'' }}" class="form-control form-control-sm"></div>
+
+            <div class="col-md-3">
+              <label class="form-label small mb-0">CEP *</label>
+              <div class="input-group input-group-sm">
+                <input type="text" name="tomador_cep" id="tomadorCep" value="{{ tomador_form.cep|default:'' }}" class="form-control" placeholder="00000-000">
+                <button type="button" class="btn btn-outline-info" id="btnConsultarCep">CEP</button>
+              </div>
+            </div>
+            <div class="col-md-5"><label class="form-label small mb-0">Logradouro *</label><input type="text" name="tomador_endereco" id="tomadorLogradouro" value="{{ tomador_form.endereco|default:'' }}" class="form-control form-control-sm"></div>
+            <div class="col-md-2"><label class="form-label small mb-0">Número *</label><input type="text" name="tomador_numero" id="tomadorNumero" value="{{ tomador_form.numero|default:'' }}" class="form-control form-control-sm"></div>
+            <div class="col-md-2"><label class="form-label small mb-0">Complemento</label><input type="text" name="tomador_complemento" id="tomadorComplemento" value="{{ tomador_form.complemento|default:'' }}" class="form-control form-control-sm"></div>
+            <div class="col-md-3"><label class="form-label small mb-0">Bairro *</label><input type="text" name="tomador_bairro" id="tomadorBairro" value="{{ tomador_form.bairro|default:'' }}" class="form-control form-control-sm"></div>
+            <div class="col-md-3"><label class="form-label small mb-0">Município *</label><input type="text" name="tomador_cidade" id="tomadorCidade" value="{{ tomador_form.cidade|default:'' }}" class="form-control form-control-sm"></div>
+            <div class="col-md-1"><label class="form-label small mb-0">UF *</label><input type="text" name="tomador_uf" id="tomadorUf" maxlength="2" value="{{ tomador_form.uf|default:'' }}" class="form-control form-control-sm text-uppercase"></div>
+            <div class="col-md-3"><label class="form-label small mb-0">Código IBGE (7 díg.) *</label><input type="text" name="tomador_codigo_municipio" id="tomadorIbge" maxlength="7" value="{{ tomador_form.codigo_municipio|default:'' }}" class="form-control form-control-sm"></div>
+            <div class="col-md-2"><label class="form-label small mb-0">País</label><input type="text" name="tomador_pais" id="tomadorPais" value="{{ tomador_form.pais|default:'Brasil' }}" class="form-control form-control-sm"></div>
+          </div>
+          <div class="small mt-1 text-info" id="lookupFeedback"></div>
+        </div>
+      </div>
+
+      <!-- Contrato e Ordens de Serviço -->
+      <div class="card p-3">
+        <h2 class="h6 mb-2"><i class="bi bi-file-earmark-check me-1"></i>3. Vínculo com Contratos e Ordens de Serviço</h2>
+        <div class="row g-2">
+          <div class="col-md-5">
+            <label class="form-label small mb-0">Contrato (Público ou Privado)</label>
+            <select name="contrato_id" id="selectContrato" class="form-select form-select-sm">
+              <option value="">-- Nota Avulsa (Sem contrato) --</option>
+              {% for ctr in contratos %}
+              <option value="{{ ctr.pk }}" {% if contrato_sel and contrato_sel.pk == ctr.pk %}selected{% endif %}>
+                {{ ctr.numero }} · {{ ctr.cliente.nome_razao_social }} (R$ {{ ctr.valor|floatformat:2 }})
+              </option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-3">
+            <label class="form-label small mb-0">Modalidade Faturamento</label>
+            <select name="tipo_faturamento_contrato" id="selectTipoFaturamento" class="form-select form-select-sm">
+              <option value="AVULSO" {% if iniciais.tipo_faturamento_contrato == 'AVULSO' %}selected{% endif %}>Avulso</option>
+              <option value="MENSAL" {% if iniciais.tipo_faturamento_contrato == 'MENSAL' %}selected{% endif %}>Mensal</option>
+              <option value="PROPORCIONAL" {% if iniciais.tipo_faturamento_contrato == 'PROPORCIONAL' %}selected{% endif %}>Proporcional</option>
+              <option value="MEDICAO" {% if iniciais.tipo_faturamento_contrato == 'MEDICAO' %}selected{% endif %}>Por Medição</option>
+              <option value="HORAS" {% if iniciais.tipo_faturamento_contrato == 'HORAS' %}selected{% endif %}>Horas Técnicas</option>
+              <option value="SERVICOS" {% if iniciais.tipo_faturamento_contrato == 'SERVICOS' %}selected{% endif %}>OS / Serviços Agrupados</option>
+            </select>
+          </div>
+          <div class="col-md-2"><label class="form-label small mb-0">Nº Pregão</label><input type="text" name="numero_pregao_ref" id="ctrPregao" value="{{ iniciais.numero_pregao_ref|default:'' }}" class="form-control form-control-sm"></div>
+          <div class="col-md-2"><label class="form-label small mb-0">Nº Empenho</label><input type="text" name="numero_empenho_ref" id="ctrEmpenho" value="{{ iniciais.numero_empenho_ref|default:'' }}" class="form-control form-control-sm"></div>
+        </div>
+        <div id="boxOrdensAgrupadas" class="mt-2 small d-none">
+          <div class="fw-bold mb-1">Agrupar Ordens de Serviço nesta NFS-e:</div>
+          <div id="listaOrdensContainer" class="d-flex flex-wrap gap-2"></div>
+        </div>
+      </div>
+
+      <!-- Dados dos Serviços Prestados -->
+      <div class="card p-3">
+        <h2 class="h6 mb-2"><i class="bi bi-card-text me-1"></i>4. Serviços Prestados, Competência e Período</h2>
+        <div class="row g-2 mb-2">
+          <div class="col-md-3"><label class="form-label small mb-0">Competência Fiscal *</label><input type="date" name="competencia" id="inputCompetencia" value="{{ iniciais.competencia }}" class="form-control form-control-sm" required></div>
+          <div class="col-md-3"><label class="form-label small mb-0">Execução (Início)</label><input type="date" name="periodo_inicio" id="inputPeriodoInicio" value="{{ iniciais.periodo_inicio }}" class="form-control form-control-sm"></div>
+          <div class="col-md-3"><label class="form-label small mb-0">Execução (Fim)</label><input type="date" name="periodo_fim" id="inputPeriodoFim" value="{{ iniciais.periodo_fim }}" class="form-control form-control-sm"></div>
+          <div class="col-md-3"><label class="form-label small mb-0">Vencimento a Receber</label><input type="date" name="lancamento_vencimento" value="{{ iniciais.lancamento_vencimento|default:'' }}" class="form-control form-control-sm"></div>
+        </div>
+
+        <div class="row g-2 mb-2 {% if modo_tela == 'SIMPLIFICADA' %}d-none{% endif %} nfse-bloco-completo">
+          <div class="col-md-3"><label class="form-label small mb-0">Cód. Trib. Nacional *</label><input type="text" name="codigo_tributacao_nacional" value="{{ iniciais.codigo_tributacao_nacional }}" class="form-control form-control-sm"></div>
+          <div class="col-md-3"><label class="form-label small mb-0">Cód. Trib. Municipal</label><input type="text" name="codigo_tributacao_municipal" value="{{ iniciais.codigo_tributacao_municipal }}" class="form-control form-control-sm"></div>
+          <div class="col-md-2"><label class="form-label small mb-0">Item LC 116</label><input type="text" name="item_lc116" value="{{ iniciais.item_lc116 }}" class="form-control form-control-sm"></div>
+          <div class="col-md-2"><label class="form-label small mb-0">Código NBS</label><input type="text" name="codigo_nbs" value="{{ iniciais.codigo_nbs }}" class="form-control form-control-sm"></div>
+          <div class="col-md-2"><label class="form-label small mb-0">IBGE Incidência</label><input type="text" name="municipio_incidencia" maxlength="7" value="{{ iniciais.municipio_incidencia }}" class="form-control form-control-sm"></div>
+        </div>
+
+        <div class="mb-2">
+          <label class="form-label small fw-bold mb-1">Descrição Detalhada dos Serviços (Editável) *</label>
+          <textarea name="descricao" id="textareaDescricao" rows="5" class="form-control form-control-sm" required>{{ iniciais.descricao }}</textarea>
+        </div>
+        <div class="row g-2">
+          <div class="col-md-6"><label class="form-label small mb-0">Informações Complementares (Nota / DANFSe)</label><textarea name="informacoes_complementares" id="textareaInfCompl" rows="2" class="form-control form-control-sm">{{ iniciais.informacoes_complementares|default:'' }}</textarea></div>
+          <div class="col-md-6"><label class="form-label small mb-0">Observações Gerais Internas</label><textarea name="observacoes_gerais" rows="2" class="form-control form-control-sm">{{ iniciais.observacoes_gerais|default:'' }}</textarea></div>
+        </div>
+      </div>
+
+      <!-- Dados Bancários Opcionais -->
+      <div class="card p-3">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+          <h2 class="h6 mb-0"><i class="bi bi-bank me-1"></i>5. Dados Bancários na Nota (Opcional)</h2>
+          <div class="form-check form-switch small">
+            <input class="form-check-input" type="checkbox" name="incluir_dados_bancarios" value="1" id="chkIncluirBanco" {% if iniciais.incluir_dados_bancarios %}checked{% endif %}>
+            <label class="form-check-label" for="chkIncluirBanco">Inserir dados bancários automaticamente</label>
+          </div>
+        </div>
+        <div class="row g-2">
+          <div class="col-md-6">
+            <label class="form-label small mb-0">Conta Bancária Cadastrada</label>
+            <select name="conta_bancaria_id" id="selectContaBanco" class="form-select form-select-sm">
+              <option value="">-- Não vincular conta / Manual --</option>
+              {% for ct in contas %}
+              <option value="{{ ct.pk }}" {% if conta_sel and conta_sel.pk == ct.pk %}selected{% endif %}>
+                {{ ct.nome }} ({{ ct.banco|default:"Banco" }} · Ag {{ ct.agencia }} · Conta {{ ct.numero }})
+              </option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small mb-0">Onde inserir na NFS-e</label>
+            <select name="destino_dados_bancarios" class="form-select form-select-sm">
+              <option value="COMPLEMENTARES" {% if iniciais.destino_dados_bancarios == 'COMPLEMENTARES' %}selected{% endif %}>Nas Informações Complementares</option>
+              <option value="DESCRICAO" {% if iniciais.destino_dados_bancarios == 'DESCRICAO' %}selected{% endif %}>Na Descrição dos Serviços</option>
+              <option value="NENHUM" {% if iniciais.destino_dados_bancarios == 'NENHUM' %}selected{% endif %}>Apenas no Financeiro (não exibir no texto)</option>
+            </select>
+          </div>
+        </div>
+        <div class="row g-2 mt-1 {% if modo_tela == 'SIMPLIFICADA' %}d-none{% endif %} nfse-bloco-completo">
+          <div class="col-md-3"><input type="text" name="banco_nome" value="{{ det.dados_bancarios_snapshot.banco|default:'' }}" class="form-control form-control-sm" placeholder="Banco (manual)"></div>
+          <div class="col-md-2"><input type="text" name="banco_agencia" value="{{ det.dados_bancarios_snapshot.agencia|default:'' }}" class="form-control form-control-sm" placeholder="Agência"></div>
+          <div class="col-md-3"><input type="text" name="banco_conta" value="{{ det.dados_bancarios_snapshot.numero|default:'' }}" class="form-control form-control-sm" placeholder="Conta Corrente"></div>
+          <div class="col-md-4"><input type="text" name="banco_pix" value="{{ det.dados_bancarios_snapshot.chave_pix|default:'' }}" class="form-control form-control-sm" placeholder="Chave PIX (opcional)"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Coluna Lateral: Calculadora Tributária & Ações -->
+    <div class="col-lg-4">
+      <div class="card p-3 sticky-top" style="top: 1rem;">
+        <h2 class="h6 mb-2"><i class="bi bi-calculator me-1"></i>Tributação, Retenções &amp; Valor Líquido</h2>
+
+        <div class="mb-2">
+          <label class="form-label small mb-0">Perfil / Regra Tributária</label>
+          <select name="regra_tributaria_id" id="selectRegraTrib" class="form-select form-select-sm">
+            <option value="">Padrão da Empresa / Contrato</option>
+            {% for r in regras %}<option value="{{ r.pk }}">{{ r.nome }} ({{ r.get_regime_tributario_display }})</option>{% endfor %}
+          </select>
+        </div>
+
+        <div class="row g-2 mb-2">
+          <div class="col-6">
+            <label class="form-label small fw-bold mb-0">Valor Bruto (R$) *</label>
+            <input type="text" name="valor_servicos" id="valServicos" value="{{ iniciais.valor_servicos }}" class="form-control form-control-sm calc-trigger fw-bold" required>
+          </div>
+          <div class="col-6">
+            <label class="form-label small mb-0">Regime Tributário</label>
+            <select name="regime_tributario" id="regimeTrib" class="form-select form-select-sm calc-trigger">
+              <option value="SIMPLES_NACIONAL" {% if iniciais.regime_tributario == 'SIMPLES_NACIONAL' %}selected{% endif %}>Simples Nacional</option>
+              <option value="MEI" {% if iniciais.regime_tributario == 'MEI' %}selected{% endif %}>MEI</option>
+              <option value="LUCRO_PRESUMIDO" {% if iniciais.regime_tributario == 'LUCRO_PRESUMIDO' %}selected{% endif %}>Lucro Presumido</option>
+              <option value="LUCRO_REAL" {% if iniciais.regime_tributario == 'LUCRO_REAL' %}selected{% endif %}>Lucro Real</option>
+            </select>
+          </div>
+          <div class="col-4"><label class="form-label small mb-0">Desc. Incond.</label><input type="text" name="desconto_incondicionado" id="valDescIncond" value="{{ iniciais.desconto_incondicionado|default:'0.00' }}" class="form-control form-control-sm calc-trigger"></div>
+          <div class="col-4"><label class="form-label small mb-0">Deduções</label><input type="text" name="deducoes" id="valDeducoes" value="{{ iniciais.deducoes|default:'0.00' }}" class="form-control form-control-sm calc-trigger"></div>
+          <div class="col-4"><label class="form-label small mb-0">Alíq. ISS (%)</label><input type="text" name="aliquota_iss" id="valAliqIss" value="{{ iniciais.aliquota_iss }}" class="form-control form-control-sm calc-trigger"></div>
+        </div>
+
+        <div class="form-check form-switch small mb-2">
+          <input class="form-check-input calc-trigger" type="checkbox" name="iss_retido" value="1" id="chkIssRetido" {% if iniciais.iss_retido %}checked{% endif %}>
+          <label class="form-check-label fw-bold" for="chkIssRetido">ISS retido pelo tomador</label>
+        </div>
+
+        <div class="row g-1 mb-2 small">
+          <div class="col-4"><label class="mb-0">IRRF R$</label><input type="text" name="valor_irrf" id="valIrrf" value="{{ iniciais.valor_irrf|default:'' }}" placeholder="Auto" class="form-control form-control-sm calc-trigger"></div>
+          <div class="col-4"><label class="mb-0">INSS R$</label><input type="text" name="valor_inss" id="valInss" value="{{ iniciais.valor_inss|default:'' }}" placeholder="Auto" class="form-control form-control-sm calc-trigger"></div>
+          <div class="col-4"><label class="mb-0">PIS R$</label><input type="text" name="valor_pis" id="valPis" value="{{ iniciais.valor_pis|default:'' }}" placeholder="Auto" class="form-control form-control-sm calc-trigger"></div>
+          <div class="col-6"><label class="mb-0">COFINS R$</label><input type="text" name="valor_cofins" id="valCofins" value="{{ iniciais.valor_cofins|default:'' }}" placeholder="Auto" class="form-control form-control-sm calc-trigger"></div>
+          <div class="col-6"><label class="mb-0">CSLL R$</label><input type="text" name="valor_csll" id="valCsll" value="{{ iniciais.valor_csll|default:'' }}" placeholder="Auto" class="form-control form-control-sm calc-trigger"></div>
+        </div>
+
+        <div class="p-2 rounded border border-secondary border-opacity-25 mb-3 small">
+          <div class="d-flex justify-content-between"><span>Base de Cálculo:</span><strong id="outBaseCalc">R$ {{ iniciais.valor_servicos }}</strong></div>
+          <div class="d-flex justify-content-between"><span>ISS Apurado:</span><strong id="outIssApurado">R$ 0,00</strong></div>
+          <div class="d-flex justify-content-between text-info"><span>IBS + CBS (Reforma):</span><strong id="outIbsCbs">R$ 0,00</strong></div>
+          <div class="d-flex justify-content-between text-warning"><span>Total Retenções:</span><strong id="outTotalRet">R$ {{ iniciais.total_retencoes|default:'0.00' }}</strong></div>
+          <hr class="my-1">
+          <div class="d-flex justify-content-between fs-6 text-success"><span>Valor Líquido a Receber:</span><strong id="outValorLiquido">R$ {{ iniciais.valor_liquido|default:iniciais.valor_servicos }}</strong></div>
+        </div>
+
+        <div class="d-grid gap-2">
+          <button type="submit" name="acao" value="avancar_previa" class="btn btn-info text-dark fw-semibold"><i class="bi bi-eye me-1"></i>Pré-visualizar NFS-e (Conferência)</button>
+          <button type="submit" name="acao" value="salvar_rascunho" class="btn btn-outline-secondary btn-sm"><i class="bi bi-save me-1"></i>Salvar Rascunho (Sem Emitir)</button>
+        </div>
+
+        <div class="mt-3 pt-2 border-top border-secondary border-opacity-25">
+          <div class="input-group input-group-sm">
+            <input type="text" name="modelo_nome" class="form-control" placeholder="Salvar como modelo recorrente...">
+            <button type="submit" name="acao" value="salvar_modelo" formnovalidate class="btn btn-outline-primary">Salvar Modelo</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </form>
+</div>
+<script src="{% static 'js/nfse_emissor.js' %}?v=1"></script>
+{% endblock %}

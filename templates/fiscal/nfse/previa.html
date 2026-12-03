@@ -1,0 +1,192 @@
+{% extends "base.html" %}
+{% block title %}Pré-visualização / Conferência NFS-e #{{ doc.pk }}{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3">
+  {% include "fiscal/nfse/_nav.html" %}
+
+  {% if doc.status == 'RASCUNHO' %}
+  <div class="alert alert-warning border-2 border-warning text-center fw-bold">
+    <i class="bi bi-shield-exclamation me-1"></i>DOCUMENTO SEM VALIDADE FISCAL — PRÉ-VISUALIZAÇÃO PARA CONFERÊNCIA ANTES DA TRANSMISSÃO
+  </div>
+  {% elif doc.status == 'AUTORIZADA' %}
+  <div class="alert alert-success d-flex flex-wrap justify-content-between align-items-center">
+    <div><i class="bi bi-check-circle-fill me-2"></i><strong>NFS-e Nº {{ doc.numero }} AUTORIZADA</strong> · Chave: <span class="font-monospace">{{ doc.chave }}</span> · Protocolo: {{ doc.protocolo }}</div>
+    <div class="d-flex gap-2">
+      <a class="btn btn-sm btn-primary" href="{% url 'operacao:nfse_danfse' doc.pk %}" target="_blank"><i class="bi bi-file-pdf me-1"></i>DANFSE PDF Oficial</a>
+      <a class="btn btn-sm btn-outline-dark" href="{% url 'operacao:nfse_xml' doc.pk %}" target="_blank"><i class="bi bi-file-code me-1"></i>XML</a>
+    </div>
+  </div>
+  {% elif doc.status == 'REJEITADA' %}
+  <div class="alert alert-danger">
+    <strong>NFS-e REJEITADA PELA PREFEITURA / ADN:</strong> {{ det.motivo_rejeicao|default:"Verifique os dados informados." }}
+    <div class="mt-2"><a class="btn btn-sm btn-warning text-dark fw-semibold" href="{% url 'operacao:nfse_corrigir' doc.pk %}">Corrigir e Gerar Novo Rascunho</a></div>
+  </div>
+  {% elif doc.status == 'CANCELADA' or doc.status == 'SUBSTITUIDA' %}
+  <div class="alert alert-secondary">
+    <strong>NFS-e {{ doc.get_status_display|upper }}</strong> · Motivo: {{ det.motivo_cancelamento|default:"-" }}
+    <a class="btn btn-sm btn-outline-primary ms-2" href="{% url 'operacao:nfse_danfse' doc.pk %}" target="_blank">Ver DANFSE ({{ doc.get_status_display }})</a>
+  </div>
+  {% endif %}
+
+  {% if erros_val %}
+  <div class="alert alert-danger small"><strong>Pendências impeditivas para transmissão:</strong><ul class="mb-0">{% for e in erros_val %}<li>{{ e }}</li>{% endfor %}</ul></div>
+  {% endif %}
+  {% if avisos %}
+  <div class="alert alert-warning small">{% for a in avisos %}<div><i class="bi bi-info-circle me-1"></i>{{ a }}</div>{% endfor %}</div>
+  {% endif %}
+
+  <div class="row g-3">
+    <div class="col-lg-8 d-grid gap-3">
+      <div class="card p-3">
+        <div class="row g-3 small">
+          <div class="col-md-6">
+            <h2 class="h6 border-bottom pb-1">Prestador de Serviços</h2>
+            <div><strong>{{ prestador.razao_social }}</strong> ({{ prestador.nome_fantasia }})</div>
+            <div>CNPJ: {{ prestador.cnpj }} · IM: {{ prestador.inscricao_municipal|default:"-" }}</div>
+            <div>{{ prestador.municipio }}/{{ prestador.uf }} (IBGE {{ prestador.codigo_ibge }})</div>
+          </div>
+          <div class="col-md-6">
+            <h2 class="h6 border-bottom pb-1">Tomador de Serviços</h2>
+            <div><strong>{{ tomador.nome_razao_social|default:doc.cliente.nome_razao_social }}</strong></div>
+            <div>CPF/CNPJ: {{ tomador.cpf_cnpj|default:doc.cliente.cpf_cnpj }} · IM: {{ tomador.inscricao_municipal|default:"-" }}</div>
+            <div>{{ tomador.endereco|default:doc.cliente.endereco }}, {{ tomador.numero|default:doc.cliente.numero }} - {{ tomador.bairro|default:doc.cliente.bairro }} · {{ tomador.cidade|default:doc.cliente.cidade }}/{{ tomador.uf|default:doc.cliente.uf }} (IBGE {{ tomador.codigo_municipio|default:doc.cliente.codigo_municipio }})</div>
+            <div>E-mail: {{ tomador.email|default:doc.cliente.email|default:"-" }}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card p-3">
+        <h2 class="h6 border-bottom pb-1">Serviços, Contrato &amp; Informações Bancárias</h2>
+        <div class="small text-secondary mb-2">
+          Competência: <strong>{{ det.competencia|date:"d/m/Y" }}</strong>
+          {% if det.periodo_inicio and det.periodo_fim %} | Execução: <strong>{{ det.periodo_inicio|date:"d/m/Y" }} a {{ det.periodo_fim|date:"d/m/Y" }}</strong>{% endif %}
+          | CTN: <strong>{{ det.codigo_tributacao_nacional|default:doc.codigo_servico }}</strong>
+          {% if doc.contrato %} | Contrato: <strong>{{ doc.contrato.numero }}</strong>{% endif %}
+        </div>
+        <div class="p-2 rounded bg-body-tertiary small" style="white-space: pre-wrap;">{{ doc.descricao }}</div>
+        {% if det.informacoes_complementares %}
+        <div class="mt-2 small"><strong>Inf. Complementares:</strong><div style="white-space: pre-wrap;">{{ det.informacoes_complementares }}</div></div>
+        {% endif %}
+        {% if ordens %}
+        <div class="mt-2 small"><strong>Ordens de Serviço Agrupadas:</strong> {% for o in ordens %}<span class="badge text-bg-dark">OS #{{ o.numero|default:o.pk }}</span> {% endfor %}</div>
+        {% endif %}
+      </div>
+
+      <div class="card p-3">
+        <h2 class="h6 border-bottom pb-1">Histórico Cronológico da Nota</h2>
+        {% for ev in eventos %}
+        <div class="small py-1 border-bottom border-secondary border-opacity-10">
+          <span class="text-secondary">{{ ev.criado_em|date:"d/m/Y H:i:s" }}</span> · <strong>{{ ev.evento }}</strong> ({{ ev.anterior|default:"-" }} &rarr; {{ ev.posterior|default:"-" }}) · {{ ev.usuario }}
+        </div>
+        {% empty %}<div class="small text-secondary">Nenhum evento registrado ainda.</div>{% endfor %}
+      </div>
+    </div>
+
+    <!-- Resumo Financeiro e Ações de Confirmação / Cancelamento / Substituição -->
+    <div class="col-lg-4 d-grid gap-3">
+      <div class="card p-3">
+        <h2 class="h6 border-bottom pb-1">Resumo Tributário &amp; Financeiro</h2>
+        <div class="small d-grid gap-1">
+          <div class="d-flex justify-content-between"><span>Regime:</span><strong>{{ det.regime_tributario }}</strong></div>
+          <div class="d-flex justify-content-between"><span>Valor Bruto Serviços:</span><strong>R$ {{ det.valor_servicos|floatformat:2 }}</strong></div>
+          <div class="d-flex justify-content-between"><span>Base de Cálculo:</span><strong>R$ {{ det.base_calculo|floatformat:2 }}</strong></div>
+          <div class="d-flex justify-content-between"><span>ISS ({{ det.aliquota_iss|floatformat:2 }}%):</span><strong>R$ {{ det.iss_apurado|floatformat:2 }} {% if det.iss_retido %}(Retido){% endif %}</strong></div>
+          <div class="d-flex justify-content-between"><span>IRRF / INSS:</span><strong>R$ {{ det.valor_irrf|floatformat:2 }} / R$ {{ det.valor_inss|floatformat:2 }}</strong></div>
+          <div class="d-flex justify-content-between"><span>PIS / COFINS / CSLL:</span><strong>R$ {{ det.valor_pis|floatformat:2 }} / {{ det.valor_cofins|floatformat:2 }} / {{ det.valor_csll|floatformat:2 }}</strong></div>
+          <div class="d-flex justify-content-between text-info"><span>IBS / CBS (Reforma):</span><strong>R$ {{ det.valor_ibs|floatformat:2 }} / R$ {{ det.valor_cbs|floatformat:2 }}</strong></div>
+          <div class="d-flex justify-content-between text-warning"><span>Total Retenções:</span><strong>R$ {{ det.total_retencoes|floatformat:2 }}</strong></div>
+          <hr class="my-1">
+          <div class="d-flex justify-content-between fs-5 text-success"><span>Valor Líquido:</span><strong>R$ {{ det.valor_liquido|floatformat:2 }}</strong></div>
+        </div>
+
+        <div class="d-grid gap-2 mt-3">
+          <a class="btn btn-outline-primary btn-sm" href="{% url 'operacao:nfse_danfse' doc.pk %}" target="_blank"><i class="bi bi-file-earmark-pdf me-1"></i>Abrir DANFSE (Prévia / PDF)</a>
+          <a class="btn btn-outline-secondary btn-sm" href="{% url 'operacao:nfse_xml' doc.pk %}" target="_blank"><i class="bi bi-code-slash me-1"></i>Visualizar XML DPS</a>
+        </div>
+
+        {% if doc.status == 'RASCUNHO' and can_emit %}
+        <hr>
+        {% if doc.substitui_documento %}
+        <form method="post" class="d-grid gap-2" onsubmit="this.querySelector('button[type=submit]').disabled=true;">
+          {% csrf_token %}
+          <input type="hidden" name="acao" value="substituir">
+          <textarea name="justificativa" class="form-control form-control-sm" rows="2" minlength="15" required placeholder="Justificativa da substituição (mín. 15 caracteres)..."></textarea>
+          <button class="btn btn-warning text-dark fw-semibold" type="submit" {% if erros_val %}disabled{% endif %}><i class="bi bi-arrow-repeat me-1"></i>Confirmar Substituição Oficial</button>
+        </form>
+        {% else %}
+        <form method="post" class="d-grid gap-2" id="formConfirmarTransmissao">
+          {% csrf_token %}
+          <input type="hidden" name="acao" value="transmitir">
+          <input type="hidden" name="request_id" value="{{ request_id }}">
+          <div class="form-check small">
+            <input class="form-check-input" type="checkbox" name="confirmado" value="1" id="chkConfirmadoEmitir" required>
+            <label class="form-check-label fw-semibold" for="chkConfirmadoEmitir">Confirmo que revisei tomador, serviço, retenções e autorizo a transmissão oficial da NFS-e.</label>
+          </div>
+          <button class="btn btn-success fw-semibold" type="submit" id="btnConfirmarEmitir" {% if erros_val %}disabled{% endif %}>
+            <i class="bi bi-send-check me-1"></i>Confirmar e Transmitir NFS-e ({{ doc.get_ambiente_display }})
+          </button>
+          <a class="btn btn-outline-secondary btn-sm" href="{% url 'operacao:nfse_editar' doc.pk %}">Voltar e Editar Dados</a>
+        </form>
+        {% endif %}
+        {% endif %}
+
+        {% if doc.status == 'ENVIADA' or doc.status == 'PROCESSANDO' or doc.status == 'AUTORIZADA' %}
+        <hr>
+        <form method="post" action="{% url 'operacao:nfse_acao' doc.pk 'consultar' %}" class="d-grid mb-2">
+          {% csrf_token %}
+          <button class="btn btn-outline-info btn-sm" type="submit"><i class="bi bi-arrow-clockwise me-1"></i>Consultar Status na SEFIN / Gateway</button>
+        </form>
+        {% endif %}
+
+        {% if doc.status == 'AUTORIZADA' and can_emit %}
+        <a class="btn btn-outline-warning btn-sm mb-2" href="{% url 'operacao:nfse_corrigir' doc.pk %}?substituir=1"><i class="bi bi-arrow-repeat me-1"></i>Substituir NFS-e</a>
+        {% endif %}
+
+        {% if doc.status == 'AUTORIZADA' and can_cancel %}
+        <form method="post" action="{% url 'operacao:nfse_acao' doc.pk 'cancelar' %}" class="d-grid gap-2 border-top pt-2">
+          {% csrf_token %}
+          <div class="small fw-bold text-danger">Cancelar NFS-e</div>
+          <textarea name="justificativa" class="form-control form-control-sm" rows="2" minlength="15" required placeholder="Justificativa do cancelamento (mín. 15 caracteres)..."></textarea>
+          <select name="regra_financeira" class="form-select form-select-sm">
+            <option value="BLOQUEAR_SE_PAGO">Bloquear se já houver recebimento financeiro</option>
+            <option value="CANCELAR_SE_ABERTO">Estornar/cancelar título se em aberto</option>
+            <option value="MANTER_HISTORICO">Manter título financeiro e registrar nota</option>
+          </select>
+          <button class="btn btn-danger btn-sm" type="submit">Efetivar Cancelamento</button>
+        </form>
+        {% endif %}
+      </div>
+
+      {% if doc.lancamento %}
+      <div class="card p-3">
+        <h2 class="h6 border-bottom pb-1">Financeiro Vinculado (#{{ doc.lancamento.pk }})</h2>
+        <div class="small mb-2">
+          <div>Situação: <span class="badge text-bg-info">{{ doc.lancamento.situacao }}</span></div>
+          <div>Valor Título (Líquido): <strong>R$ {{ doc.lancamento.valor|floatformat:2 }}</strong> · Saldo: <strong>R$ {{ doc.lancamento.saldo|floatformat:2 }}</strong></div>
+        </div>
+        {% if doc.lancamento.saldo > 0 %}
+        <form method="post" action="{% url 'operacao:nfse_acao' doc.pk 'receber' %}" class="d-grid gap-2">
+          {% csrf_token %}
+          <div class="input-group input-group-sm">
+            <span class="input-group-text">R$</span>
+            <input type="text" name="valor_recebido" value="{{ doc.lancamento.saldo|floatformat:2 }}" class="form-control">
+            <button class="btn btn-success" type="submit">Baixar (Parcial/Total)</button>
+          </div>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+<script>
+const fTx = document.getElementById('formConfirmarTransmissao');
+if (fTx) {
+  fTx.addEventListener('submit', function() {
+    const btn = document.getElementById('btnConfirmarEmitir');
+    if (btn) { btn.disabled = true; btn.innerText = 'Transmitindo...'; }
+  });
+}
+</script>
+{% endblock %}

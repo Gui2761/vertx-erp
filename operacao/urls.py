@@ -9,6 +9,7 @@ from . import pdv_offline
 from fiscal import views as fiscal_views
 from fiscal import hub_views as fiscal_hub_views
 from fiscal import carteira_views as fiscal_carteira_views
+from fiscal import nfse_views as fiscal_nfse_views
 from fiscal.nfce import views as nfce_views
 from integracoes import views as migration_views
 from . import banking_views
@@ -53,6 +54,23 @@ urlpatterns = [
     path('fiscal/simulacao/documentos/<int:pk>/', fiscal_views.detalhe, name='fiscal_simulacao_detalhe'),
     path('fiscal/nfse/<int:pk>/danfse/', fiscal_views.danfse, name='nfse_danfse'),
     path('fiscal/nfse/<int:pk>/xml/', fiscal_views.nfse_xml, name='nfse_xml'),
+    path('fiscal/nfse/', fiscal_nfse_views.nfse_painel, name='nfse_painel'),
+    path('fiscal/nfse/nova/', fiscal_nfse_views.nfse_emissor, name='nfse_nova'),
+    path('fiscal/nfse/simplificada/', fiscal_nfse_views.nfse_emissor, {'force_simplificada': True}, name='nfse_simplificada'),
+    path('fiscal/nfse/<int:pk>/editar/', fiscal_nfse_views.nfse_emissor, name='nfse_editar'),
+    path('fiscal/nfse/<int:pk>/previa/', fiscal_nfse_views.nfse_previa, name='nfse_previa'),
+    path('fiscal/nfse/<int:pk>/corrigir/', fiscal_nfse_views.nfse_corrigir, name='nfse_corrigir'),
+    path('fiscal/nfse/<int:pk>/acao/<str:action>/', fiscal_nfse_views.nfse_acao, name='nfse_acao'),
+    path('fiscal/nfse/notas/', fiscal_nfse_views.nfse_notas, name='nfse_notas'),
+    path('fiscal/nfse/contratos/', fiscal_nfse_views.nfse_contratos, name='nfse_contratos'),
+    path('fiscal/nfse/modelos/', fiscal_nfse_views.nfse_modelos, name='nfse_modelos'),
+    path('fiscal/nfse/tributacao/', fiscal_nfse_views.nfse_tributacao, name='nfse_tributacao'),
+    path('fiscal/nfse/contabilidade/', fiscal_nfse_views.nfse_contabilidade, name='nfse_contabilidade'),
+    path('fiscal/nfse/api/cnpj/', fiscal_nfse_views.nfse_api_cnpj, name='nfse_api_cnpj'),
+    path('fiscal/nfse/api/cep/', fiscal_nfse_views.nfse_api_cep, name='nfse_api_cep'),
+    path('fiscal/nfse/api/cliente/<int:pk>/', fiscal_nfse_views.nfse_api_cliente, name='nfse_api_cliente'),
+    path('fiscal/nfse/api/contrato/<int:pk>/', fiscal_nfse_views.nfse_api_contrato, name='nfse_api_contrato'),
+    path('fiscal/nfse/api/calcular/', fiscal_nfse_views.nfse_api_calcular, name='nfse_api_calcular'),
     path('fiscal/simulacao/documentos/<int:pk>/<str:operation>/', fiscal_views.solicitar, name='fiscal_simulacao_solicitar'),
     path('fiscal/simulacao/solicitacoes/<int:pk>/reconciliar/', fiscal_views.reconciliar, name='fiscal_simulacao_reconciliar'),
     path('vendedor/',seller.home,name='seller_home'),

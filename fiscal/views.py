@@ -115,7 +115,9 @@ def danfse(request, pk):
     from fiscal.nfse.danfse import gerar_danfse_pdf
     from fiscal.nfse.utils import montar_danfse_payload_de_doc
 
-    pdf_doc = m.Documento.objects.filter(fiscal=doc, tipo='FISCAL_PDF').order_by('-pk').first()
+    pdf_doc = None
+    if doc.status == 'AUTORIZADA':
+        pdf_doc = m.Documento.objects.filter(fiscal=doc, tipo='FISCAL_PDF').order_by('-pk').first()
     if pdf_doc and pdf_doc.arquivo:
         with pdf_doc.arquivo.open('rb') as fh:
             data = fh.read()

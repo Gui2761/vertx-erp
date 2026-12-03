@@ -1,7 +1,7 @@
 from decimal import Decimal
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Sum
 from django.utils import timezone
@@ -339,6 +339,17 @@ class Contrato(Validado):
     reajuste = models.CharField('Regra de reajuste', max_length=255, blank=True)
     cobertura_servicos = models.TextField('Cobertura de serviços', blank=True)
     cobertura_pecas = models.TextField('Cobertura de peças', blank=True)
+    objeto = models.TextField('Objeto do contrato', blank=True)
+    numero_pregao = models.CharField('Número do pregão', max_length=60, blank=True)
+    numero_licitacao = models.CharField('Número da licitação', max_length=60, blank=True)
+    numero_empenho = models.CharField('Número do empenho', max_length=60, blank=True)
+    processo_administrativo = models.CharField('Processo administrativo', max_length=80, blank=True)
+    dia_faturamento = models.PositiveSmallIntegerField('Dia padrão de faturamento', default=10, validators=[MinValueValidator(1), MaxValueValidator(31)])
+    conta_bancaria_padrao = models.ForeignKey('operacao.ContaBancaria', on_delete=models.PROTECT, null=True, blank=True, related_name='contratos_faturamento')
+    descricao_padrao_faturamento = models.TextField('Descrição padrão para faturamento / NFS-e', blank=True)
+    reter_iss = models.BooleanField('ISS retido pelo contratante', default=False)
+    aliquota_iss_padrao = models.DecimalField('Alíquota ISS padrão (%)', max_digits=6, decimal_places=4, null=True, blank=True)
+    retencoes_padrao = models.JSONField('Configuração padrão de retenções do contrato', default=dict, blank=True)
     status = models.CharField(max_length=12, choices=[('ATIVO', 'Ativo'), ('PROXIMO', 'Próximo do vencimento'), ('VENCIDO', 'Vencido'), ('SUSPENSO', 'Suspenso'), ('ENCERRADO', 'Encerrado')], default='ATIVO')
 
     class Meta:
@@ -470,6 +481,10 @@ class Lancamento(Validado):
     orcamento = models.ForeignKey(Orcamento, on_delete=models.PROTECT, null=True, blank=True, related_name='lancamentos', editable=False)
     contrato = models.ForeignKey(Contrato, on_delete=models.PROTECT, null=True, blank=True, related_name='lancamentos', editable=False)
     competencia = models.DateField(null=True, blank=True, editable=False)
+    valor_bruto_fiscal = models.DecimalField('Valor bruto fiscal', max_digits=14, decimal_places=2, null=True, blank=True, editable=False)
+    valor_retencoes_fiscal = models.DecimalField('Retenções fiscais', max_digits=14, decimal_places=2, default=ZERO, editable=False)
+    conta_bancaria = models.ForeignKey('operacao.ContaBancaria', on_delete=models.PROTECT, null=True, blank=True, related_name='lancamentos_receber')
+    documento_fiscal_numero = models.CharField('Número da nota fiscal vinculada', max_length=40, blank=True, editable=False)
     criado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, editable=False)
 
     class Meta:

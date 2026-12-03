@@ -507,9 +507,19 @@ class ItemVenda(Validado):
 
 class ContaBancaria(Nomeado):
     banco = models.CharField(max_length=100, blank=True)
+    codigo_banco = models.CharField('Código do banco (COMPE/ISPB)', max_length=10, blank=True)
     agencia = models.CharField(max_length=30, blank=True)
     numero = models.CharField(max_length=40, blank=True)
+    tipo_conta_bancaria = models.CharField(
+        'Tipo de conta bancária',
+        max_length=20,
+        choices=[('CORRENTE', 'Conta Corrente'), ('POUPANCA', 'Poupança'), ('PAGAMENTO', 'Conta de Pagamento'), ('SALARIO', 'Conta Salário')],
+        default='CORRENTE',
+        blank=True,
+    )
     titular = models.CharField(max_length=150, blank=True)
+    cpf_cnpj_titular = models.CharField('CPF/CNPJ do titular', max_length=20, blank=True)
+    chave_pix = models.CharField('Chave PIX', max_length=140, blank=True)
     tipo = models.CharField(max_length=10, choices=[('BANCO', 'Banco'), ('CAIXA', 'Caixa'), ('CARTAO', 'Cartão')], default='BANCO')
     deposito_padrao = models.ForeignKey('operacao.Deposito', on_delete=models.PROTECT, null=True, blank=True, related_name='caixas_padrao')
     saldo_inicial = models.DecimalField(max_digits=14, decimal_places=2, default=ZERO)
@@ -604,6 +614,9 @@ class DocumentoFiscal(Validado):
     cliente = models.ForeignKey('clientes.Cliente', on_delete=models.PROTECT, null=True, blank=True)
     lancamento = models.ForeignKey('gestao.Lancamento', on_delete=models.PROTECT, null=True, blank=True)
     ordem = models.ForeignKey('ordens.OrdemServico', on_delete=models.PROTECT, null=True, blank=True)
+    contrato = models.ForeignKey('gestao.Contrato', on_delete=models.PROTECT, null=True, blank=True, related_name='documentos_fiscais')
+    conta_bancaria = models.ForeignKey('operacao.ContaBancaria', on_delete=models.PROTECT, null=True, blank=True, related_name='documentos_fiscais')
+    substitui_documento = models.ForeignKey('self', on_delete=models.PROTECT, null=True, blank=True, related_name='substituicoes')
     venda = models.ForeignKey(Venda, on_delete=models.PROTECT, null=True, blank=True)
     numero = models.CharField(max_length=30, blank=True, editable=False)
     serie = models.CharField(max_length=10, blank=True)
@@ -616,12 +629,14 @@ class DocumentoFiscal(Validado):
     retencoes = models.JSONField(default=dict, blank=True)
     descricao = models.TextField('Descrição fiscal')
     valor = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal('.01'))])
+    data_emissao_informada = models.DateTimeField(null=True, blank=True)
     criado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, editable=False)
     criado_em = models.DateTimeField(auto_now_add=True)
+    atualizado_em = models.DateTimeField(auto_now=True)
     def __str__(self):
         return f'{self.get_tipo_display()} · {self.numero or "Rascunho"} #{self.pk}'
     def get_status_display(self):
-        return {'RASCUNHO':'Rascunho','ENVIADA':'Enviada','AUTORIZADA':'Autorizada','REJEITADA':'Rejeitada','CANCELADA':'Cancelada'}.get(self.status,self.status)
+        return {'RASCUNHO':'Rascunho','ENVIADA':'Enviada','PROCESSANDO':'Processando','AUTORIZADA':'Autorizada','REJEITADA':'Rejeitada','CANCELADA':'Cancelada','SUBSTITUIDA':'Substituída'}.get(self.status,self.status)
     def clean(self):
         super().clean()
         if self.configuracao_fiscal_id:
@@ -630,9 +645,11 @@ class DocumentoFiscal(Validado):
                 raise ValidationError('Documento e configuração fiscal devem coincidir em estabelecimento, tipo e ambiente.')
         elif self.cliente_id is None:
             raise ValidationError('Documento legado exige cliente; consumidor não identificado usa o novo fluxo NFC-e.')
-        for origin in [self.lancamento if self.lancamento_id else None, self.ordem if self.ordem_id else None, self.venda if self.venda_id else None]:
+        for origin in [self.lancamento if self.lancamento_id else None, self.ordem if self.ordem_id else None, self.venda if self.venda_id else None, self.contrato if self.contrato_id else None]:
             if origin and origin.cliente_id != self.cliente_id:
                 raise ValidationError('Cliente fiscal deve coincidir com a origem.')
+        if self.substitui_documento_id and self.substitui_documento.organization_id != self.organization_id:
+            raise ValidationError('Documento substituído deve pertencer à mesma organização.')
         for data in [self.impostos, self.retencoes]:
             if not isinstance(data, dict) or len(data) > 30 or any(any(word in str(key).lower() for word in ['senha', 'token', 'secret', 'certificado', 'password']) for key in data):
                 raise ValidationError('Use somente classificações/valores fiscais, nunca segredos.')
@@ -640,7 +657,7 @@ class DocumentoFiscal(Validado):
         old = type(self).objects.filter(pk=self.pk).first() if self.pk else None
         if self.pk and (self.configuracao_fiscal_id or old and old.configuracao_fiscal_id) and not getattr(self, '_service_write', False):
             raise ValidationError('Documento da fundação fiscal exige serviço auditado; snapshot não pode ser editado silenciosamente.')
-        if old and old.configuracao_fiscal_id and any(getattr(self, field) != getattr(old, field) for field in ['snapshot_fiscal', 'valor', 'tipo', 'ambiente', 'modelo', 'estabelecimento_id', 'configuracao_fiscal_id', 'credencial_fiscal_id', 'serie_fiscal_id', 'regra_fiscal_id', 'venda_id', 'ordem_id', 'cliente_id']):
+        if old and old.configuracao_fiscal_id and not (getattr(self, '_nfse_rascunho_edit', False) and old.tipo == 'NFSE' and old.status == 'RASCUNHO') and any(getattr(self, field) != getattr(old, field) for field in ['snapshot_fiscal', 'valor', 'tipo', 'ambiente', 'modelo', 'estabelecimento_id', 'configuracao_fiscal_id', 'credencial_fiscal_id', 'serie_fiscal_id', 'regra_fiscal_id', 'venda_id', 'ordem_id', 'cliente_id']):
             raise ValidationError('Identidade, origem e snapshot fiscal são imutáveis; use evento ou novo fluxo explícito.')
         if (self.status != 'RASCUNHO' or old and old.status != 'RASCUNHO') and not getattr(self, '_service_write', False):
             raise ValidationError('Estado fiscal só pode mudar pelo provedor validado.')
@@ -811,7 +828,7 @@ from .inventory_models import Inventario, ItemInventario, ContagemInventario, Aj
 from .contract_workday_models import ConfiguracaoJornadaContrato, JornadaContrato, EventoJornadaContrato, OrdemJornadaContrato, CorrecaoJornadaContrato, DecisaoJornadaContrato  # noqa: E402,F401
 from .seller_models import MetaVendedor, SolicitacaoDescontoPDV  # noqa: E402,F401
 from .pdv_offline_models import SincronizacaoPDV  # noqa: E402,F401
-from .fiscal_models import PerfilFiscalEstabelecimento, ConfiguracaoFiscal, CredencialFiscal, VinculoCredencialFiscal, SerieFiscal, RegraTributariaFiscal, DetalhesNFSe, DetalhesNFe, DetalhesNFCe, SolicitacaoFiscal, ReservaNumeracaoFiscal, TentativaFiscal, EventoFiscal  # noqa: E402,F401
+from .fiscal_models import PerfilFiscalEstabelecimento, ConfiguracaoFiscal, CredencialFiscal, VinculoCredencialFiscal, SerieFiscal, RegraTributariaFiscal, ConfiguracaoTributariaNFSe, ModeloNFSe, DetalhesNFSe, DetalhesNFe, DetalhesNFCe, SolicitacaoFiscal, ReservaNumeracaoFiscal, TentativaFiscal, EventoFiscal  # noqa: E402,F401
 from .nfce_models import ConfiguracaoNFCe, TributacaoProdutoNFCe, ArtefatoNFCe, PagamentoFiscalNFCe  # noqa: E402,F401
 from .import_models import LoteImportacao, LinhaImportacao  # noqa: E402,F401
 from .banking_models import IntegracaoBancaria, CobrancaBancaria, WebhookBancarioEvento  # noqa: E402,F401

@@ -103,9 +103,11 @@ class MotorNFSeADN:
             raise ValidationError('NFS-e exige seus detalhes de serviço (competência, código e município).')
 
         det = documento.detalhesnfse
-        if not det.codigo_servico:
-            raise ValidationError('Código de tributação nacional do serviço (NBS/LC 116) é obrigatório.')
-        if not det.municipio_incidencia or len(digits(det.municipio_incidencia)) != 7:
+        cod_svc_eff = det.codigo_tributacao_nacional or det.codigo_servico or documento.codigo_servico
+        if not cod_svc_eff:
+            raise ValidationError('Código de tributação nacional do serviço (LC 116 / NBS) é obrigatório.')
+        mun_inc_eff = det.municipio_incidencia or det.municipio_prestacao or documento.municipio
+        if not mun_inc_eff or len(digits(mun_inc_eff)) != 7:
             raise ValidationError('Código IBGE de 7 dígitos do município de incidência do serviço é obrigatório.')
 
         estab = documento.estabelecimento
@@ -156,10 +158,11 @@ class MotorNFSeADN:
             regime_especial=str(impostos_doc.get('regime_especial') or cfg_nfse.get('regime_especial') or '') or None,
         )
 
-        # Tomador
-        if tomador_obj:
-            doc_tomador = digits(getattr(tomador_obj, 'cpf_cnpj', ''))
-            nome_tomador = (getattr(tomador_obj, 'nome_razao_social', '') or 'Tomador').strip()
+        # Tomador (usa snapshot editado na nota ou cadastro atual do cliente)
+        toma_snap = (getattr(det, 'tomador_snapshot', None) or {}) if det else {}
+        if tomador_obj or toma_snap:
+            doc_tomador = digits(toma_snap.get('cpf_cnpj') or getattr(tomador_obj, 'cpf_cnpj', ''))
+            nome_tomador = (toma_snap.get('nome_razao_social') or getattr(tomador_obj, 'nome_razao_social', '') or 'Tomador').strip()
         else:
             if amb_str == 'PRODUCAO':
                 raise ValidationError('Selecione um cliente/tomador com CPF ou CNPJ para emissão em Produção.')
@@ -169,63 +172,97 @@ class MotorNFSeADN:
         if amb_str == 'PRODUCAO' and len(doc_tomador) not in (11, 14):
             raise ValidationError('CPF/CNPJ válido do tomador é obrigatório para emissão oficial de NFS-e.')
 
+        mun_prest_ibge = digits(det.municipio_prestacao or det.municipio_incidencia or documento.municipio).zfill(7)[:7]
+        mun_incid_ibge = digits(det.municipio_incidencia or det.municipio_prestacao or documento.municipio).zfill(7)[:7]
+
         end_nac = None
-        if tomador_obj and (getattr(tomador_obj, 'cidade', '') or getattr(tomador_obj, 'endereco', '')):
+        cid_toma = toma_snap.get('cidade') or (getattr(tomador_obj, 'cidade', '') if tomador_obj else '')
+        lgr_toma = toma_snap.get('endereco') or (getattr(tomador_obj, 'endereco', '') if tomador_obj else '')
+        if cid_toma or lgr_toma:
+            ibge_toma = digits(
+                toma_snap.get('codigo_municipio')
+                or (getattr(tomador_obj, 'codigo_municipio', '') if tomador_obj else '')
+                or mun_incid_ibge
+            ).zfill(7)[:7]
             end_nac = EnderecoNacional(
-                municipio_ibge=digits(getattr(tomador_obj, 'codigo_municipio', '') or det.municipio_incidencia).zfill(7)[:7],
-                cep=digits(getattr(tomador_obj, 'cep', '') or '00000000').zfill(8)[:8],
-                logradouro=getattr(tomador_obj, 'endereco', '') or 'Não informado',
-                numero=getattr(tomador_obj, 'numero', '') or 'S/N',
-                bairro=getattr(tomador_obj, 'bairro', '') or 'Centro',
-                uf=(getattr(tomador_obj, 'uf', '') or getattr(org, 'uf', '') or 'SE').upper()[:2],
-                complemento=getattr(tomador_obj, 'complemento', None),
+                municipio_ibge=ibge_toma,
+                cep=digits(toma_snap.get('cep') or (getattr(tomador_obj, 'cep', '') if tomador_obj else '') or '00000000').zfill(8)[:8],
+                logradouro=lgr_toma or 'Não informado',
+                numero=toma_snap.get('numero') or (getattr(tomador_obj, 'numero', '') if tomador_obj else '') or 'S/N',
+                bairro=toma_snap.get('bairro') or (getattr(tomador_obj, 'bairro', '') if tomador_obj else '') or 'Centro',
+                uf=(toma_snap.get('uf') or (getattr(tomador_obj, 'uf', '') if tomador_obj else '') or getattr(org, 'uf', '') or 'SE').upper()[:2],
+                complemento=toma_snap.get('complemento') or (getattr(tomador_obj, 'complemento', None) if tomador_obj else None),
             )
 
         tomador = TomadorDPS(
             cnpj_cpf=doc_tomador or '22333444000155',
             razao_social_nome=nome_tomador,
             endereco=end_nac,
-            email=getattr(tomador_obj, 'email', None) if tomador_obj else None,
-            telefone=getattr(tomador_obj, 'telefone', None) if tomador_obj else None,
+            email=toma_snap.get('email') or (getattr(tomador_obj, 'email_fiscal', '') or getattr(tomador_obj, 'email', None) if tomador_obj else None),
+            telefone=toma_snap.get('telefone') or (getattr(tomador_obj, 'telefone', None) if tomador_obj else None),
+            inscricao_municipal=toma_snap.get('inscricao_municipal') or (getattr(tomador_obj, 'inscricao_municipal', None) if tomador_obj else None),
+            inscricao_estadual=toma_snap.get('inscricao_estadual') or (getattr(tomador_obj, 'inscricao_estadual', None) if tomador_obj else None),
+            codigo_pais=toma_snap.get('codigo_pais') or (getattr(tomador_obj, 'codigo_pais', '1058') if tomador_obj else '1058') or '1058',
         )
 
         # Serviço e Tributação Municipal
-        aliquota_raw = impostos_doc.get('aliquota_iss') or cfg_nfse.get('aliquota_iss') or '5.00'
+        aliquota_raw = (
+            det.aliquota_iss
+            if getattr(det, 'aliquota_iss', None) is not None and det.aliquota_iss > 0
+            else (impostos_doc.get('aliquota_iss') or cfg_nfse.get('aliquota_iss') or '0.00')
+        )
         aliquota_iss = Decimal(str(aliquota_raw).replace(',', '.')).quantize(Decimal('0.01'))
         exig_map = {e.value: e for e in ExigibilidadeISS}
         ret_map = {r.value: r for r in TipoRetencaoISS}
+        ret_code = '2' if getattr(det, 'iss_retido', False) else str(impostos_doc.get('retencao_iss') or cfg_nfse.get('retencao_iss') or '1')
         servico = ServicoDPS(
-            codigo_tributacao_nacional=det.codigo_servico,
+            codigo_tributacao_nacional=det.codigo_tributacao_nacional or det.codigo_servico or documento.codigo_servico,
             discriminacao=documento.descricao or cfg_nfse.get('natureza_operacao_nfse') or 'Prestação de Serviços',
-            municipio_prestacao_ibge=digits(det.municipio_incidencia).zfill(7)[:7],
+            municipio_prestacao_ibge=mun_prest_ibge,
             exigibilidade_iss=exig_map.get(
                 str(impostos_doc.get('exigibilidade_iss') or cfg_nfse.get('exigibilidade_iss') or '1'),
                 ExigibilidadeISS.EXIGIVEL,
             ),
             aliquota_iss=aliquota_iss,
-            tipo_retencao_iss=ret_map.get(
-                str(impostos_doc.get('retencao_iss') or cfg_nfse.get('retencao_iss') or '1'),
-                TipoRetencaoISS.NAO_RETIDO,
-            ),
-            codigo_municipio_incidencia=digits(det.municipio_incidencia).zfill(7)[:7],
+            tipo_retencao_iss=ret_map.get(ret_code, TipoRetencaoISS.NAO_RETIDO),
+            codigo_municipio_incidencia=mun_incid_ibge,
+            codigo_tributacao_municipal=det.codigo_tributacao_municipal or None,
+            codigo_nbs=det.codigo_nbs or None,
+            informacoes_complementares=det.informacoes_complementares or None,
         )
 
-        valor_total = Decimal(str(documento.valor or '0.00')).quantize(Decimal('0.01'))
-        valores = ValoresDPS(valor_servicos=valor_total)
+        valor_total = Decimal(str((det.valor_servicos if det.valor_servicos > 0 else documento.valor) or '0.00')).quantize(Decimal('0.01'))
+        valores = ValoresDPS(
+            valor_servicos=valor_total,
+            valor_deducoes=Decimal(str(det.deducoes or '0.00')).quantize(Decimal('0.01')),
+            valor_desconto_incondicionado=Decimal(str(det.desconto_incondicionado or '0.00')).quantize(Decimal('0.01')),
+            valor_desconto_condicionado=Decimal(str(det.desconto_condicionado or '0.00')).quantize(Decimal('0.01')),
+            retencao_pis=Decimal(str(det.valor_pis or '0.00')).quantize(Decimal('0.01')),
+            retencao_cofins=Decimal(str(det.valor_cofins or '0.00')).quantize(Decimal('0.01')),
+            retencao_inss=Decimal(str(det.valor_inss or '0.00')).quantize(Decimal('0.01')),
+            retencao_ir=Decimal(str(det.valor_irrf or '0.00')).quantize(Decimal('0.01')),
+            retencao_csll=Decimal(str(det.valor_csll or '0.00')).quantize(Decimal('0.01')),
+            valor_ibs=Decimal(str(det.valor_ibs or '0.00')).quantize(Decimal('0.01')),
+            valor_cbs=Decimal(str(det.valor_cbs or '0.00')).quantize(Decimal('0.01')),
+            cst_ibscbs=det.cst_ibscbs or '',
+            classificacao_tributaria=det.classificacao_tributaria or '',
+        )
 
         serie_num = documento.serie_fiscal.serie if documento.serie_fiscal else (documento.serie or cfg_nfse.get('serie_dps') or '1')
         numero = int(digits(documento.numero) or 1)
+        subst_chave = documento.substitui_documento.chave if documento.substitui_documento_id else ''
 
         return DadosDPS(
             serie=str(serie_num),
             numero_dps=numero,
             data_competencia=det.competencia.strftime('%Y-%m-%d') if det.competencia else timezone.localdate().isoformat(),
-            data_hora_emissao=timezone.now().astimezone().isoformat(timespec='seconds'),
+            data_hora_emissao=(documento.data_emissao_informada or timezone.now()).astimezone().isoformat(timespec='seconds'),
             ambiente=amb_enum,
             prestador=prestador,
             tomador=tomador,
             servico=servico,
             valores=valores,
+            substituicao_chave_nfse=subst_chave or '',
         )
 
     def _resolver_credenciais_a1(
@@ -271,6 +308,10 @@ class MotorNFSeADN:
             and amb_str in ('HOMOLOGACAO', 'PRODUCAO')
             and motor_cfg != 'SIMULADOR'
         )
+        if amb_str == 'PRODUCAO' and not is_live and not self._cliente_custom:
+            raise ValidationError(
+                'Emissão em PRODUÇÃO bloqueada no modo local/homologação: ative FISCAL_NFSE_ADN_LIVE ou selecione ambiente de Homologação/Simulação.'
+            )
 
         certificado, chave_privada, cert_pem, key_pem, temp_files = self._resolver_credenciais_a1(
             doc.organization,
@@ -353,11 +394,15 @@ class MotorNFSeADN:
             _limpar_temp_pem(temp_files)
 
     def consultar_documento(self, doc, *, user=None) -> dict[str, Any]:
-        """Consulta NFS-e autorizada na SEFIN Nacional via chave de acesso (mTLS)."""
+        """Consulta NFS-e na SEFIN Nacional via chave de acesso (mTLS)."""
         if not doc.chave:
             raise ValidationError('Documento não possui chave de acesso para consulta na SEFIN Nacional.')
         amb_str = str(doc.ambiente or 'HOMOLOGACAO').upper()
         is_live = getattr(settings, 'FISCAL_NFSE_ADN_LIVE', False) and amb_str in ('HOMOLOGACAO', 'PRODUCAO')
+        if amb_str == 'PRODUCAO' and not is_live and not self._cliente_custom:
+            raise ValidationError('Cancelamento real em PRODUÇÃO requer FISCAL_NFSE_ADN_LIVE habilitado.')
+        if amb_str == 'PRODUCAO' and not is_live and not self._cliente_custom:
+            raise ValidationError('Consulta real em PRODUÇÃO requer FISCAL_NFSE_ADN_LIVE habilitado.')
         cert, key, cert_pem, key_pem, temp_files = self._resolver_credenciais_a1(doc.organization)
         try:
             if is_live and (not cert or not key or not cert_pem or not key_pem):
@@ -375,11 +420,18 @@ class MotorNFSeADN:
                 doc.numero = resp.numero_nfse
             if resp.protocolo:
                 doc.protocolo = resp.protocolo
-            doc.status = 'AUTORIZADA'
+            brutos = resp.dados_brutos if isinstance(resp.dados_brutos, dict) else {}
+            situacao_ret = str(brutos.get('situacao') or brutos.get('status') or '').upper()
+            xml_txt = resp.xml_retorno.decode('utf-8', errors='ignore') if resp.xml_retorno else ''
+            if 'CANCEL' in situacao_ret or '<cStat>101</cStat>' in xml_txt or 'e101101' in xml_txt:
+                doc.status = 'CANCELADA'
+            elif doc.status not in ('CANCELADA', 'SUBSTITUIDA'):
+                doc.status = 'AUTORIZADA'
+                doc.autorizado_em = doc.autorizado_em or timezone.now()
             write(doc)
             if user and resp.xml_retorno:
                 anexar_artefatos_nfse(doc, user, xml_bytes=resp.xml_retorno, prefixo_titulo='NFS-e ADN Consulta')
-            return {'status': 'AUTORIZADA', 'chave': resp.chave_acesso, 'protocolo': doc.protocolo, 'numero_nfse': doc.numero}
+            return {'status': doc.status, 'chave': resp.chave_acesso or doc.chave, 'protocolo': doc.protocolo, 'numero_nfse': doc.numero}
         finally:
             _limpar_temp_pem(temp_files)
 
@@ -407,6 +459,8 @@ class MotorNFSeADN:
         xml_evt = evento_cancelamento_para_xml_bytes(doc.chave, cnpj_autor, amb_enum, motivo)
 
         is_live = getattr(settings, 'FISCAL_NFSE_ADN_LIVE', False) and amb_str in ('HOMOLOGACAO', 'PRODUCAO')
+        if amb_str == 'PRODUCAO' and not is_live and not self._cliente_custom:
+            raise ValidationError('Cancelamento real em PRODUÇÃO requer FISCAL_NFSE_ADN_LIVE habilitado.')
         cert, key, cert_pem, key_pem, temp_files = self._resolver_credenciais_a1(
             doc.organization,
             chave_privada=chave_privada,

@@ -230,46 +230,54 @@ class ClienteNuvemFiscal:
         impostos = doc.impostos if isinstance(doc.impostos, dict) else {}
 
         cnpj_prest = digits(getattr(estab, 'cnpj', '') or getattr(org, 'cnpj', ''))
-        mun_ibge = digits(doc.municipio or det.municipio_incidencia or cfg_nfse.get('municipio_ibge') or '').zfill(7)[:7]
+        mun_ibge = digits(doc.municipio or det.municipio_incidencia or det.municipio_prestacao or cfg_nfse.get('municipio_ibge') or '').zfill(7)[:7]
+        mun_prest = digits(det.municipio_prestacao or mun_ibge).zfill(7)[:7]
         im = (getattr(estab, 'inscricao_municipal', '') or cfg_nfse.get('inscricao_municipal') or '').strip()
         op_simples = int(impostos.get('opcao_simples') or cfg_nfse.get('opcao_simples') or 2)
-        aliquota = float(Decimal(str(impostos.get('aliquota_iss') or cfg_nfse.get('aliquota_iss') or '5.00').replace(',', '.')))
-        ctrib_nac, _ = format_lc116_codigo(det.codigo_servico or cfg_nfse.get('codigo_servico_padrao') or '010701')
-        valor_serv = float(Decimal(str(doc.valor or '0.00')).quantize(Decimal('0.01')))
-        ret_iss = int(impostos.get('retencao_iss') or cfg_nfse.get('retencao_iss') or 1)
+        aliquota = float(Decimal(str((det.aliquota_iss if det.aliquota_iss else None) or impostos.get('aliquota_iss') or cfg_nfse.get('aliquota_iss') or '0.00').replace(',', '.')))
+        ctrib_nac, _ = format_lc116_codigo(det.codigo_tributacao_nacional or det.codigo_servico or cfg_nfse.get('codigo_servico_padrao') or '010701')
+        valor_serv = float(Decimal(str((det.valor_servicos if det.valor_servicos > 0 else doc.valor) or '0.00')).quantize(Decimal('0.01')))
+        ret_iss = 2 if getattr(det, 'iss_retido', False) else int(impostos.get('retencao_iss') or cfg_nfse.get('retencao_iss') or 1)
         trib_iss = int(impostos.get('exigibilidade_iss') or cfg_nfse.get('exigibilidade_iss') or 1)
 
         from django.utils import timezone
-        dh_emi = timezone.now().astimezone().isoformat(timespec='seconds')
+        dh_emi = (doc.data_emissao_informada or timezone.now()).astimezone().isoformat(timespec='seconds')
         d_comp = det.competencia.isoformat() if det.competencia else timezone.localdate().isoformat()
+        toma_snap = det.tomador_snapshot or {}
 
         toma: dict[str, Any] = {
-            'xNome': (getattr(cli, 'nome_razao_social', '') or 'Tomador')[:150] if cli else 'Tomador Homologação',
+            'xNome': (toma_snap.get('nome_razao_social') or (getattr(cli, 'nome_razao_social', '') if cli else '') or 'Tomador')[:150],
         }
-        doc_toma = digits(getattr(cli, 'cpf_cnpj', '')) if cli else '22333444000155'
+        doc_toma = digits(toma_snap.get('cpf_cnpj') or (getattr(cli, 'cpf_cnpj', '') if cli else '')) or '22333444000155'
         if len(doc_toma) == 14:
             toma['CNPJ'] = doc_toma
         elif doc_toma:
             toma['CPF'] = doc_toma.zfill(11)[:11]
-        if cli and getattr(cli, 'email', ''):
-            toma['email'] = cli.email[:80]
-        if cli and getattr(cli, 'endereco', ''):
+        tom_email = toma_snap.get('email') or (getattr(cli, 'email_fiscal', '') or getattr(cli, 'email', '') if cli else '')
+        if tom_email:
+            toma['email'] = str(tom_email)[:80]
+        if toma_snap.get('endereco') or (cli and getattr(cli, 'endereco', '')):
             toma['end'] = {
                 'endNac': {
-                    'cMun': digits(getattr(cli, 'codigo_municipio', '') or mun_ibge).zfill(7)[:7],
-                    'CEP': digits(getattr(cli, 'cep', '') or '00000000').zfill(8)[:8],
+                    'cMun': digits(toma_snap.get('codigo_municipio') or (getattr(cli, 'codigo_municipio', '') if cli else '') or mun_ibge).zfill(7)[:7],
+                    'CEP': digits(toma_snap.get('cep') or (getattr(cli, 'cep', '') if cli else '') or '00000000').zfill(8)[:8],
                 },
-                'xLgr': (getattr(cli, 'endereco', '') or 'Rua')[:125],
-                'nro': (getattr(cli, 'numero', '') or 'S/N')[:10],
-                'xBairro': (getattr(cli, 'bairro', '') or 'Centro')[:60],
+                'xLgr': (toma_snap.get('endereco') or (getattr(cli, 'endereco', '') if cli else '') or 'Rua')[:125],
+                'nro': (toma_snap.get('numero') or (getattr(cli, 'numero', '') if cli else '') or 'S/N')[:10],
+                'xBairro': (toma_snap.get('bairro') or (getattr(cli, 'bairro', '') if cli else '') or 'Centro')[:60],
             }
 
         c_serv: dict[str, Any] = {
             'cTribNac': ctrib_nac,
             'xDescServ': (doc.descricao or cfg_nfse.get('natureza_operacao_nfse') or 'Serviços Técnicos')[:2000],
         }
-        if cfg_nfse.get('codigo_tributacao_municipio'):
-            c_serv['cTribMun'] = str(cfg_nfse['codigo_tributacao_municipio'])
+        ctm = det.codigo_tributacao_municipal or cfg_nfse.get('codigo_tributacao_municipio')
+        if ctm:
+            c_serv['cTribMun'] = str(ctm)
+        if det.codigo_nbs:
+            nbs_d = digits(det.codigo_nbs)
+            if nbs_d:
+                c_serv['cNBS'] = nbs_d[:9]
 
         prest: dict[str, Any] = {
             'CNPJ': cnpj_prest,
@@ -277,6 +285,48 @@ class ClienteNuvemFiscal:
         }
         if im:
             prest['IM'] = im
+
+        serv_block: dict[str, Any] = {
+            'locPrest': {'cLocPrestacao': mun_prest},
+            'cServ': c_serv,
+        }
+        if det.informacoes_complementares:
+            serv_block['infoCompl'] = {'xInfComp': det.informacoes_complementares[:2000]}
+
+        trib_dict: dict[str, Any] = {
+            'tribMun': {
+                'tribISSQN': trib_iss,
+                'pAliq': aliquota,
+                'tpRetISSQN': ret_iss,
+            }
+        }
+        if any(getattr(det, f, Decimal('0')) > 0 for f in ('valor_irrf', 'valor_inss', 'valor_pis', 'valor_cofins', 'valor_csll')):
+            trib_fed: dict[str, Any] = {}
+            if det.valor_pis > 0 or det.valor_cofins > 0:
+                trib_fed['piscofins'] = {
+                    'CST': '01',
+                    **({'vPis': float(det.valor_pis)} if det.valor_pis > 0 else {}),
+                    **({'vCofins': float(det.valor_cofins)} if det.valor_cofins > 0 else {}),
+                }
+            if det.valor_inss > 0:
+                trib_fed['vRetCP'] = float(det.valor_inss)
+            if det.valor_irrf > 0:
+                trib_fed['vRetIRRF'] = float(det.valor_irrf)
+            if det.valor_csll > 0:
+                trib_fed['vRetCSLL'] = float(det.valor_csll)
+            trib_dict['tribFed'] = trib_fed
+
+        valores_dict: dict[str, Any] = {
+            'vServPrest': {'vServ': valor_serv},
+            'trib': trib_dict,
+        }
+        if det.desconto_incondicionado > 0 or det.desconto_condicionado > 0:
+            valores_dict['vDescCondIncond'] = {
+                **({'vDescIncond': float(det.desconto_incondicionado)} if det.desconto_incondicionado > 0 else {}),
+                **({'vDescCond': float(det.desconto_condicionado)} if det.desconto_condicionado > 0 else {}),
+            }
+        if det.deducoes > 0:
+            valores_dict['vDedRed'] = {'vDR': float(det.deducoes)}
 
         return {
             'provedor': 'padrao',
@@ -291,20 +341,8 @@ class ClienteNuvemFiscal:
                 'nDPS': int(digits(doc.numero) or 1),
                 'prest': prest,
                 'toma': toma,
-                'serv': {
-                    'locPrest': {'cLocPrestacao': mun_ibge},
-                    'cServ': c_serv,
-                },
-                'valores': {
-                    'vServPrest': {'vServ': valor_serv},
-                    'trib': {
-                        'tribMun': {
-                            'tribISSQN': trib_iss,
-                            'pAliq': aliquota,
-                            'tpRetISSQN': ret_iss,
-                        }
-                    },
-                },
+                'serv': serv_block,
+                'valores': valores_dict,
             },
         }
 
@@ -501,33 +539,35 @@ class ClienteFocusNFe:
         impostos = doc.impostos if isinstance(doc.impostos, dict) else {}
 
         cnpj_prest = digits(getattr(estab, 'cnpj', '') or getattr(org, 'cnpj', ''))
-        mun_ibge = digits(doc.municipio or det.municipio_incidencia or cfg_nfse.get('municipio_ibge') or '').zfill(7)[:7]
+        mun_ibge = digits(doc.municipio or det.municipio_incidencia or det.municipio_prestacao or cfg_nfse.get('municipio_ibge') or '').zfill(7)[:7]
         im = (getattr(estab, 'inscricao_municipal', '') or cfg_nfse.get('inscricao_municipal') or '').strip()
-        _, item_lista = format_lc116_codigo(det.codigo_servico or cfg_nfse.get('codigo_servico_padrao') or '01.07')
-        aliquota = float(Decimal(str(impostos.get('aliquota_iss') or cfg_nfse.get('aliquota_iss') or '5.00').replace(',', '.')))
-        valor_serv = float(Decimal(str(doc.valor or '0.00')).quantize(Decimal('0.01')))
-        iss_retido = str(impostos.get('retencao_iss') or cfg_nfse.get('retencao_iss') or '1') == '2'
+        _, item_lista = format_lc116_codigo(det.item_lc116 or det.codigo_tributacao_nacional or det.codigo_servico or cfg_nfse.get('codigo_servico_padrao') or '01.07')
+        aliquota = float(Decimal(str((det.aliquota_iss if det.aliquota_iss else None) or impostos.get('aliquota_iss') or cfg_nfse.get('aliquota_iss') or '0.00').replace(',', '.')))
+        valor_serv = float(Decimal(str((det.valor_servicos if det.valor_servicos > 0 else doc.valor) or '0.00')).quantize(Decimal('0.01')))
+        iss_retido = bool(getattr(det, 'iss_retido', False)) or str(impostos.get('retencao_iss') or cfg_nfse.get('retencao_iss') or '1') == '2'
         optante_simples = str(impostos.get('opcao_simples') or cfg_nfse.get('opcao_simples') or '2') in ('2', '3')
+        toma_snap = det.tomador_snapshot or {}
 
         from django.utils import timezone
         toma: dict[str, Any] = {
-            'razao_social': (getattr(cli, 'nome_razao_social', '') or 'Tomador')[:150] if cli else 'Tomador Homologação',
+            'razao_social': (toma_snap.get('nome_razao_social') or (getattr(cli, 'nome_razao_social', '') if cli else '') or 'Tomador')[:150],
         }
-        doc_toma = digits(getattr(cli, 'cpf_cnpj', '')) if cli else '22333444000155'
+        doc_toma = digits(toma_snap.get('cpf_cnpj') or (getattr(cli, 'cpf_cnpj', '') if cli else '')) or '22333444000155'
         if len(doc_toma) == 14:
             toma['cnpj'] = doc_toma
         elif doc_toma:
             toma['cpf'] = doc_toma.zfill(11)[:11]
-        if cli and getattr(cli, 'email', ''):
-            toma['email'] = cli.email[:80]
-        if cli and getattr(cli, 'endereco', ''):
+        tom_email = toma_snap.get('email') or (getattr(cli, 'email_fiscal', '') or getattr(cli, 'email', '') if cli else '')
+        if tom_email:
+            toma['email'] = str(tom_email)[:80]
+        if toma_snap.get('endereco') or (cli and getattr(cli, 'endereco', '')):
             toma['endereco'] = {
-                'logradouro': (getattr(cli, 'endereco', '') or 'Rua')[:125],
-                'numero': (getattr(cli, 'numero', '') or 'S/N')[:10],
-                'bairro': (getattr(cli, 'bairro', '') or 'Centro')[:60],
-                'codigo_municipio': digits(getattr(cli, 'codigo_municipio', '') or mun_ibge).zfill(7)[:7],
-                'uf': (getattr(cli, 'uf', '') or getattr(org, 'uf', '') or 'SE').upper()[:2],
-                'cep': digits(getattr(cli, 'cep', '') or '00000000').zfill(8)[:8],
+                'logradouro': (toma_snap.get('endereco') or (getattr(cli, 'endereco', '') if cli else '') or 'Rua')[:125],
+                'numero': (toma_snap.get('numero') or (getattr(cli, 'numero', '') if cli else '') or 'S/N')[:10],
+                'bairro': (toma_snap.get('bairro') or (getattr(cli, 'bairro', '') if cli else '') or 'Centro')[:60],
+                'codigo_municipio': digits(toma_snap.get('codigo_municipio') or (getattr(cli, 'codigo_municipio', '') if cli else '') or mun_ibge).zfill(7)[:7],
+                'uf': (toma_snap.get('uf') or (getattr(cli, 'uf', '') if cli else '') or getattr(org, 'uf', '') or 'SE').upper()[:2],
+                'cep': digits(toma_snap.get('cep') or (getattr(cli, 'cep', '') if cli else '') or '00000000').zfill(8)[:8],
             }
 
         servico: dict[str, Any] = {
@@ -536,13 +576,28 @@ class ClienteFocusNFe:
             'iss_retido': iss_retido,
             'item_lista_servico': item_lista,
             'valor_servicos': valor_serv,
-            'codigo_municipio': mun_ibge,
+            'codigo_municipio': digits(det.municipio_prestacao or mun_ibge).zfill(7)[:7],
         }
-        if cfg_nfse.get('codigo_tributacao_municipio'):
-            servico['codigo_tributario_municipio'] = str(cfg_nfse['codigo_tributacao_municipio'])
+        ctm = det.codigo_tributacao_municipal or cfg_nfse.get('codigo_tributacao_municipio')
+        if ctm:
+            servico['codigo_tributario_municipio'] = str(ctm)
+        if det.deducoes > 0:
+            servico['valor_deducoes'] = float(det.deducoes)
+        if det.desconto_incondicionado > 0:
+            servico['desconto_incondicionado'] = float(det.desconto_incondicionado)
+        if det.valor_irrf > 0:
+            servico['valor_ir'] = float(det.valor_irrf)
+        if det.valor_inss > 0:
+            servico['valor_inss'] = float(det.valor_inss)
+        if det.valor_pis > 0:
+            servico['valor_pis'] = float(det.valor_pis)
+        if det.valor_cofins > 0:
+            servico['valor_cofins'] = float(det.valor_cofins)
+        if det.valor_csll > 0:
+            servico['valor_csll'] = float(det.valor_csll)
 
         return {
-            'data_emissao': timezone.now().astimezone().isoformat(timespec='seconds'),
+            'data_emissao': (doc.data_emissao_informada or timezone.now()).astimezone().isoformat(timespec='seconds'),
             'optante_simples_nacional': optante_simples,
             'prestador': {
                 'cnpj': cnpj_prest,

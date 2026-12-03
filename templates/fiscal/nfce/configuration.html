@@ -493,6 +493,7 @@
                 <option value="NFSE_ADN" {% if nfse_cfg.motor == 'NFSE_ADN' or nfse_cfg.motor == 'NFSE_ADN_HOM' %}selected{% endif %}>Padrão Nacional Direto (SEFIN/ADN · mTLS A1)</option>
                 <option value="NFSE_NUVEM_FISCAL" {% if nfse_cfg.motor == 'NFSE_NUVEM_FISCAL' %}selected{% endif %}>Nuvem Fiscal (Todos os Municípios · API REST)</option>
                 <option value="NFSE_FOCUS_NFE" {% if nfse_cfg.motor == 'NFSE_FOCUS_NFE' %}selected{% endif %}>Focus NFe (Todos os Municípios · API REST)</option>
+                <option value="NFSE_MUNICIPAL" {% if nfse_cfg.motor == 'NFSE_MUNICIPAL' %}selected{% endif %}>Provedor Municipal / ABRASF (Gateway Integrado)</option>
                 <option value="SIMULADOR" {% if nfse_cfg.motor == 'SIMULADOR' %}selected{% endif %}>Simulador Local (Sem transmissão externa)</option>
               </select>
             </div>
@@ -548,9 +549,27 @@
             </div>
           </div>
 
-          <input type="hidden" name="nfse_exigibilidade_iss" value="{{ nfse_cfg.exigibilidade_iss|default:'1' }}">
-          <input type="hidden" name="nfse_regime_especial" value="{{ nfse_cfg.regime_especial }}">
-          <input type="hidden" name="nfse_natureza_operacao" value="{{ nfse_cfg.natureza_operacao_nfse|default:'Prestação de Serviços' }}">
+          <div class="row g-3 mb-3">
+            <div class="col-md-4">
+              <label class="form-label text-white small fw-bold">Exigibilidade do ISS</label>
+              <select name="nfse_exigibilidade_iss" class="form-select" style="background: #080d17; color: #fff; border-color: rgba(255,255,255,0.18);">
+                <option value="1" {% if nfse_cfg.exigibilidade_iss|default:'1' == '1' %}selected{% endif %}>1 · Exigível</option>
+                <option value="2" {% if nfse_cfg.exigibilidade_iss == '2' %}selected{% endif %}>2 · Não incidência</option>
+                <option value="3" {% if nfse_cfg.exigibilidade_iss == '3' %}selected{% endif %}>3 · Isenção</option>
+                <option value="4" {% if nfse_cfg.exigibilidade_iss == '4' %}selected{% endif %}>4 · Imunidade</option>
+                <option value="5" {% if nfse_cfg.exigibilidade_iss == '5' %}selected{% endif %}>5 · Suspensão Judicial</option>
+                <option value="6" {% if nfse_cfg.exigibilidade_iss == '6' %}selected{% endif %}>6 · Suspensão Administrativa</option>
+              </select>
+            </div>
+            <div class="col-md-3">
+              <label class="form-label text-white small fw-bold">Regime Especial Tributário</label>
+              <input type="text" name="nfse_regime_especial" class="form-control" value="{{ nfse_cfg.regime_especial }}" placeholder="Opcional (ex.: 1..6)" style="background: #080d17; color: #fff; border-color: rgba(255,255,255,0.18);">
+            </div>
+            <div class="col-md-5">
+              <label class="form-label text-white small fw-bold">Natureza de Operação / Descrição Padrão</label>
+              <input type="text" name="nfse_natureza_operacao" class="form-control" value="{{ nfse_cfg.natureza_operacao_nfse|default:'Prestação de Serviços' }}" style="background: #080d17; color: #fff; border-color: rgba(255,255,255,0.18);">
+            </div>
+          </div>
 
           <div class="p-3 rounded-3" style="background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(56, 189, 248, 0.22);">
             <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2">

@@ -562,16 +562,17 @@ def registrar_comunicacao_cliente(user, dados: dict) -> ComunicacaoClienteContab
     com.save()
 
     if canal == ComunicacaoClienteContabil.Canal.EMAIL and '@' in destinatario:
-        try:
-            send_mail(
-                subject=f'[VERTYX Contábil] {com.assunto}',
-                message=f'{com.mensagem}\n\nDocumento solicitado: {com.documento_solicitado or "N/A"}',
-                from_email=getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@vertyxerp.com.br'),
-                recipient_list=[destinatario],
-                fail_silently=True,
-            )
-        except Exception:
-            pass
+        if getattr(settings, 'OUTBOUND_NOTIFICATIONS_ENABLED', True) and getattr(settings, 'VERTYX_ENV', '') != 'homologacao':
+            try:
+                send_mail(
+                    subject=f'[VERTYX Contábil] {com.assunto}',
+                    message=f'{com.mensagem}\n\nDocumento solicitado: {com.documento_solicitado or "N/A"}',
+                    from_email=getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@vertyxerp.com.br'),
+                    recipient_list=[destinatario],
+                    fail_silently=True,
+                )
+            except Exception:
+                pass
 
     if pendencia and pendencia.status != PendenciaFiscalCarteira.Status.RESOLVIDO:
         pendencia.etapa_fluxo = PendenciaFiscalCarteira.EtapaFluxo.COMUNICAR

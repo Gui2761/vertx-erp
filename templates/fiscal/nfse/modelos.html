@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Modelos de Emissão Recorrente · NFS-e{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3">
+  {% include "fiscal/nfse/_nav.html" %}
+
+  <div class="row g-3">
+    <div class="col-lg-5">
+      <div class="card p-3">
+        <h1 class="h5 mb-3">Novo Modelo Recorrente</h1>
+        <form method="post" class="d-grid gap-2">
+          {% csrf_token %}
+          <input type="text" name="nome" class="form-control form-control-sm" required placeholder="Nome do modelo (ex.: Contrato Mensal PMA)">
+          <select name="cliente_id" class="form-select form-select-sm"><option value="">Cliente (opcional)</option>{% for c in clientes %}<option value="{{ c.pk }}">{{ c.nome_razao_social }}</option>{% endfor %}</select>
+          <select name="contrato_id" class="form-select form-select-sm"><option value="">Contrato (opcional)</option>{% for ct in contratos %}<option value="{{ ct.pk }}">{{ ct.numero }} · {{ ct.cliente.nome_razao_social }}</option>{% endfor %}</select>
+          <select name="conta_bancaria_id" class="form-select form-select-sm"><option value="">Conta bancária padrão (opcional)</option>{% for b in contas %}<option value="{{ b.pk }}">{{ b.nome }}</option>{% endfor %}</select>
+          <div class="row g-2">
+            <div class="col-4"><input type="text" name="codigo_tributacao_nacional" class="form-control form-control-sm" placeholder="CTN / 01.07"></div>
+            <div class="col-4"><input type="text" name="valor_padrao" class="form-control form-control-sm" placeholder="Valor R$"></div>
+            <div class="col-4"><input type="text" name="aliquota_iss" class="form-control form-control-sm" placeholder="ISS %"></div>
+          </div>
+          <textarea name="descricao_padrao" rows="3" class="form-control form-control-sm" required placeholder="Descrição padrão dos serviços..."></textarea>
+          <textarea name="informacoes_complementares" rows="2" class="form-control form-control-sm" placeholder="Informações complementares..."></textarea>
+          <div class="row g-2 align-items-center">
+            <div class="col-6"><label class="small"><input type="checkbox" name="iss_retido" value="1"> ISS Retido</label></div>
+            <div class="col-6"><label class="small"><input type="checkbox" name="incluir_dados_bancarios" value="1" checked> Incluir Dados Bancários</label></div>
+          </div>
+          <button class="btn btn-primary btn-sm" type="submit" {% if not can_emit %}disabled{% endif %}>Salvar Modelo</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="col-lg-7">
+      <div class="card p-3">
+        <h2 class="h5 mb-3">Modelos Cadastrados</h2>
+        <div class="table-responsive">
+          <table class="table table-sm align-middle mb-0">
+            <thead><tr><th>Modelo</th><th>Cliente / Contrato</th><th>Valor</th><th>Status</th><th class="text-end">Ações</th></tr></thead>
+            <tbody>
+              {% for m in modelos %}
+              <tr>
+                <td><strong>{{ m.nome }}</strong><div class="small text-secondary">{{ m.descricao_padrao|truncatechars:50 }}</div></td>
+                <td class="small">{{ m.cliente.nome_razao_social|default:"-" }}{% if m.contrato %} · Ctr {{ m.contrato.numero }}{% endif %}</td>
+                <td>{% if m.valor_padrao %}R$ {{ m.valor_padrao|floatformat:2 }}{% else %}-{% endif %}</td>
+                <td><span class="badge {% if m.ativo %}text-bg-success{% else %}text-bg-secondary{% endif %}">{% if m.ativo %}Ativo{% else %}Inativo{% endif %}</span></td>
+                <td class="text-end">
+                  <a class="btn btn-xs btn-info text-dark" href="{% url 'operacao:nfse_nova' %}?modelo={{ m.pk }}">Usar Modelo</a>
+                  <form method="post" class="d-inline">{% csrf_token %}<input type="hidden" name="acao" value="alternar"><input type="hidden" name="pk" value="{{ m.pk }}"><button class="btn btn-xs btn-outline-secondary" type="submit">{% if m.ativo %}Inativar{% else %}Ativar{% endif %}</button></form>
+                </td>
+              </tr>
+              {% empty %}<tr><td colspan="5" class="text-center text-secondary py-3">Nenhum modelo salvo.</td></tr>{% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
