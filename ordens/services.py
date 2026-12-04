@@ -251,19 +251,45 @@ def aplicar_modelo_checklist(ordem):
 
 @transaction.atomic
 def criar(user, form):
-    autorizar(user, administrativo=True)
+    from platform_core.access import effective_role, require_erp
+    from contas.models import Tecnico
+    require_erp(user)
+    is_tech = not gestor(user) and effective_role(user) == 'TECNICO'
+    tech_profile = None
+    if not gestor(user):
+        if not is_tech:
+            raise PermissionDenied('Você não tem autorização para abrir Ordem de Serviço.')
+        tech_profile = Tecnico.objects.filter(usuario=user, ativo=True).first()
+        if not tech_profile:
+            raise PermissionDenied('Técnico ativo necessário para abrir Ordem de Serviço em campo.')
     from platform_core.saas_services import verificar_limite
     verificar_limite(current_organization(), 'ordens_mes')
     from operacao.planning_services import lock_planning, validate_conflicts
     lock_planning()
     ordem = form.save(commit=False)
+    aux_list = list(form.cleaned_data.get('auxiliares', []))
+    if is_tech:
+        from operacao.technician_access import autorizar_cliente_unidade_tecnico, authorized_equipments_queryset
+        autorizar_cliente_unidade_tecnico(
+            user,
+            cliente_id=ordem.cliente_id,
+            unidade_id=ordem.unidade_id,
+            contrato_id=ordem.contrato_id,
+        )
+        if ordem.equipamento_id and not authorized_equipments_queryset(
+            user, cliente_id=ordem.cliente_id, unidade_id=ordem.unidade_id, include_unlinked=True
+        ).filter(pk=ordem.equipamento_id).exists():
+            raise PermissionDenied('Equipamento fora do escopo autorizado para este técnico.')
+        ordem.tecnico = tech_profile
+        aux_list = []
     if ordem.contrato_id and getattr(ordem.contrato, 'sla_horas', None):
         ordem.contrato_sla_horas = ordem.contrato.sla_horas
         if not ordem.prazo:
             ordem.prazo = timezone.now() + timezone.timedelta(hours=ordem.contrato.sla_horas)
-    validate_conflicts(user,ordem, auxiliary_ids=[tech.pk for tech in form.cleaned_data.get('auxiliares', [])])
+    validate_conflicts(user, ordem, auxiliary_ids=[tech.pk for tech in aux_list])
     ordem.save()
-    salvar_equipe(user, ordem, form.cleaned_data.get('auxiliares', []))
+    if aux_list or not is_tech:
+        salvar_equipe(user, ordem, aux_list)
     aplicar_modelo_checklist(ordem)
     registrar_historico_status(
         ordem,
@@ -273,8 +299,8 @@ def criar(user, form):
         status_atividade_anterior='',
         status_atividade_novo=ordem.status_atividade,
         condicao_equipamento_novo=ordem.condicao_equipamento or ordem.condicao_final,
-        origem='WEB',
-        observacoes='Abertura da Ordem de Serviço.',
+        origem='PWA' if is_tech else 'WEB',
+        observacoes='Abertura da Ordem de Serviço em campo.' if is_tech else 'Abertura da Ordem de Serviço.',
     )
     auditar(ordem, user, 'CRIACAO', snapshot(ordem))
     return ordem

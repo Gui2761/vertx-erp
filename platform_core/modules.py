@@ -207,7 +207,8 @@ CAPABILITIES = {
     'contrato_supervisao': ('assistencia', ('ADMIN', 'GESTOR', 'SUPERVISOR_CONTRATO')),
     'contrato_unidade_solicitar': ('assistencia', ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'SUPERVISOR_CONTRATO', 'DIRETOR_HOSPITAL', 'GERENTE_UBS')),
     'contrato_escopo_gerenciar': ('assistencia', ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'SUPERVISOR_CONTRATO')),
-    'relatorios': ('', ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'TECNICO', 'ESTOQUE', 'FINANCEIRO', 'CONTABILIDADE')),
+    'relatorios': ('', ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'TECNICO', 'ESTOQUE', 'COMPRAS', 'FINANCEIRO', 'CONTABILIDADE')),
+    'whatsapp_atendimento': ('assistencia', ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'PLANEJADOR', 'ATENDIMENTO')),
 }
 
 MODULE_IMPLIED_BY = {
@@ -626,7 +627,7 @@ def required_modules_for_path(path, resolver_match=None):
     if path.startswith('/relatorios/'):
         return ('relatorios_completos' if path.rstrip('/') != '/relatorios' else 'relatorios_basicos',)
     mapping = [('/portal/', 'portal'), ('/contratos/', 'contratos'), ('/fiscal/', 'fiscal'),
-               ('/contas/', 'assistencia'),
+               ('/contas/', 'assistencia'), ('/atendimento/', 'assistencia'),
                ('/ordens/', 'assistencia'), ('/chamados/', 'assistencia'),
                ('/preventivas/', 'assistencia'), ('/planejamento/', 'assistencia'),
                ('/equipamentos/', 'assistencia'), ('/painel-operacional/', 'assistencia')]

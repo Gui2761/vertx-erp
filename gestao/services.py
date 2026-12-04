@@ -126,6 +126,13 @@ def movimentar(user, peca_id, tipo, quantidade, observacao='', ordem_id=None, re
         order.save()
         os_services.auditar(order, user, 'MOVIMENTACAO_ESTOQUE', {'movimentacao': movement.pk, 'sku': part.sku, 'quantidade': str(quantity), 'variacao': str(delta)})
     audit(user, 'ESTOQUE_MOVIMENTADO', movement, {'quantidade': str(quantity), 'variacao': str(delta), 'saldo': {'anterior': str(before_balance), 'posterior': str(balance)}})
+    if tipo in ('ENTRADA', 'TRANSFER') and delta >= 0 and not purchase_authorized(user, peca_id, tipo, quantity, destino_id, lote_data):
+        from operacao.stock import notificar_chegada_pecas_os
+        notificar_chegada_pecas_os(
+            [part.pk],
+            movement=movement,
+            deposito_id=target.pk if target else None,
+        )
     return movement
 
 
@@ -350,3 +357,80 @@ def cancelar_lancamento(user, pk, observacao):
     write(m.EventoFinanceiro(lancamento=entry, tipo='CANCELAMENTO', valor=entry.valor, data=timezone.localdate(), usuario=user, observacao=observacao))
     audit(user, 'LANCAMENTO_CANCELADO', entry)
     return entry
+
+
+@transaction.atomic
+def vincular_nfse_externa(user, lancamento_id, data):
+    """Vincula uma NFS-e emitida fora do VERTYX ao título em Contas a Receber sem alterar saldo/status ou gerar cobrança."""
+    require(user, 'financeiro_escrever')
+    entry = m.Lancamento.objects.select_for_update(of=('self',)).select_related(
+        'cliente', 'origem_raiz', 'origem_raiz__cliente'
+    ).get(pk=lancamento_id)
+    if entry.tipo != 'RECEBER':
+        raise ValidationError('Apenas lançamentos de Contas a Receber podem ser vinculados a NFS-e externa.')
+    if entry.status == 'CANCELADO':
+        raise ValidationError('Não é possível vincular NFS-e externa a um lançamento cancelado.')
+    cliente = entry.cliente or (entry.origem_raiz.cliente if entry.origem_raiz_id else None)
+    if not cliente:
+        raise ValidationError('O lançamento precisa ter um cliente/município associado antes do vínculo.')
+
+    numero = (data['numero'] or '').strip()
+    comp = data['competencia'].replace(day=1)
+    municipio_padrao = f'{cliente.cidade}/{cliente.uf}'.strip('/') if (cliente.cidade or cliente.uf) else ''
+    municipio = (data.get('municipio') or '').strip() or municipio_padrao
+
+    nfse = (
+        m.NotaFiscalServicoExterna.objects.select_for_update(of=('self',))
+        .filter(organization=entry.organization, cliente=cliente, numero=numero)
+        .first()
+    )
+    if nfse is None:
+        nfse = write(
+            m.NotaFiscalServicoExterna(
+                organization=entry.organization,
+                cliente=cliente,
+                numero=numero,
+                data_emissao=data['data_emissao'],
+                competencia=comp,
+                valor_bruto=data['valor_bruto'],
+                municipio=municipio,
+                observacoes=(data.get('observacoes') or '').strip(),
+                criado_por=user,
+            )
+        )
+    else:
+        nfse.data_emissao = data['data_emissao']
+        nfse.competencia = comp
+        nfse.valor_bruto = data['valor_bruto']
+        if municipio:
+            nfse.municipio = municipio
+        if data.get('observacoes'):
+            nfse.observacoes = data['observacoes'].strip()
+        write(nfse)
+
+    vinculo = m.VinculoLancamentoNFSeExterna.objects.filter(
+        organization=entry.organization, nfse_externa=nfse, lancamento=entry
+    ).first()
+    if vinculo is None:
+        write(
+            m.VinculoLancamentoNFSeExterna(
+                organization=entry.organization,
+                nfse_externa=nfse,
+                lancamento=entry,
+                criado_por=user,
+            )
+        )
+
+    audit(
+        user,
+        'NFSE_EXTERNA_VINCULADA',
+        nfse,
+        {
+            'lancamento': entry.pk,
+            'numero': nfse.numero,
+            'competencia': nfse.competencia.isoformat(),
+            'valor_bruto': str(nfse.valor_bruto),
+            'municipio': nfse.municipio,
+        },
+    )
+    return nfse

@@ -1,1 +1,42 @@
-{% extends 'base.html' %}{% block title %}{{ titulo }}{% endblock %}{% block content %}<h1 class="h3">{{ titulo }}</h1><form method="get" class="card card-body my-3 d-print-none">{{ form.as_p }}<button class="btn btn-primary">Filtrar</button></form><div class="d-flex gap-2 flex-wrap mb-3 d-print-none"><a class="btn btn-outline-primary" href="?{{ query }}&export=csv">Exportar CSV</a><a class="btn btn-outline-primary" href="?{{ query }}&export=xlsx">Exportar Excel</a><a class="btn btn-outline-primary" href="?{{ query }}&export=pdf">Baixar PDF</a><button class="btn btn-outline-secondary" type="button" onclick="window.print()">Imprimir página</button><a class="btn btn-outline-secondary" href="{% url 'gestao:relatorios' %}">Voltar</a></div><p>{{ request.organization.display_name }} · {{ total }} registro(s) encontrados. Datas e relacionamentos conforme filtros selecionados.</p><div class="table-responsive"><table class="table table-striped"><thead><tr>{% for x in headers %}<th>{{ x }}</th>{% endfor %}</tr></thead><tbody>{% for row in rows %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% empty %}<tr><td colspan="10">Sem registros neste filtro.</td></tr>{% endfor %}</tbody></table></div>{% include 'paginacao.html' %}{% endblock %}
+{% extends 'base.html' %}{% block title %}{{ titulo }}{% endblock %}{% block content %}<h1 class="h3">{{ titulo }}</h1><form method="get" class="card card-body my-3 d-print-none">{{ form.as_p }}<button class="btn btn-primary">Filtrar</button></form><div class="d-flex gap-2 flex-wrap mb-3 d-print-none"><a class="btn btn-outline-primary" href="?{{ query }}&export=csv">Exportar CSV</a><a class="btn btn-outline-primary" href="?{{ query }}&export=xlsx">Exportar Excel</a><a class="btn btn-outline-primary" href="?{{ query }}&export=pdf">Baixar PDF</a><button class="btn btn-outline-secondary" type="button" onclick="window.print()">Imprimir página</button><a class="btn btn-outline-secondary" href="{% url 'gestao:relatorios' %}">Voltar</a></div><p>{{ request.organization.display_name }} · {{ total }} registro(s) encontrados. Datas e relacionamentos conforme filtros selecionados.</p><div class="table-responsive"><table class="table table-striped"><thead><tr>{% for x in headers %}<th>{{ x }}</th>{% endfor %}</tr></thead><tbody>{% for row in rows %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% empty %}<tr><td colspan="10">Sem registros neste filtro.</td></tr>{% endfor %}</tbody></table></div>{% include 'paginacao.html' %}
+{% if is_compras_pendentes %}
+<section class="card card-body mt-4">
+  <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+    <h2 class="h5 mb-0">Necessidades de peças de OS aguardando compra / chegada ({{ os_shortages|length }})</h2>
+    <a class="btn btn-sm btn-outline-primary" href="{% url 'operacao:necessidades' %}">Abrir painel de necessidades</a>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm table-hover mb-0">
+      <thead>
+        <tr>
+          <th>OS</th>
+          <th>Cliente / Unidade</th>
+          <th>Peça</th>
+          <th>Depósito</th>
+          <th>Saldo livre</th>
+          <th>Qtd a comprar</th>
+          <th>Urgência</th>
+          <th>Pedido / Previsão</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in os_shortages %}
+        <tr>
+          <td><a href="{% url 'ordens:detalhe' item.need.ordem_id %}">{{ item.need.ordem.numero }}</a></td>
+          <td>{{ item.need.ordem.cliente }}{% if item.need.ordem.unidade %}<br><span class="small text-secondary">{{ item.need.ordem.unidade }}</span>{% endif %}</td>
+          <td>{{ item.need.peca }}</td>
+          <td>{{ item.need.deposito }}</td>
+          <td>{{ item.disponivel_empresa }}</td>
+          <td><strong>{{ item.falta_comprar }}</strong></td>
+          <td><span class="badge {% if item.need.urgencia == 'URGENTE' or item.need.urgencia == 'ALTA' %}text-bg-danger{% else %}text-bg-secondary{% endif %}">{{ item.need.get_urgencia_display }}</span></td>
+          <td>{% if item.compra_cobrindo %}<a href="{% url 'operacao:compra_detalhe' item.compra_cobrindo.pk %}">{{ item.compra_cobrindo }} ({{ item.compra_cobrindo.get_status_display }})</a> · Previsão: {{ item.previsao_chegada|date:'d/m/Y'|default:'A definir' }}{% else %}<span class="text-warning-emphasis">Sem pedido · Previsão OS: {{ item.previsao_chegada|date:'d/m/Y'|default:'-' }}</span>{% endif %}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="8" class="text-muted">Nenhuma necessidade de peça em aberto nas OS.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

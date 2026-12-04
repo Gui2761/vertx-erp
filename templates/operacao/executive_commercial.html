@@ -167,7 +167,7 @@
               R$ {{ data.segmentacao.servicos.total|floatformat:2 }}
             </div>
             <div class="row g-2 small text-secondary pt-2 border-top" style="border-color: rgba(255,255,255,0.06) !important;">
-              <div class="col-6">OS faturadas: <strong class="text-light">{{ data.segmentacao.servicos.qtd }}</strong></div>
+              <div class="col-6">OS / NFS-e ext.: <strong class="text-light">{{ data.segmentacao.servicos.qtd }}</strong>{% if data.segmentacao.servicos.nfse_externas_qtd %} <span class="text-info">({{ data.segmentacao.servicos.nfse_externas_qtd }} NFS-e ext.)</span>{% endif %}</div>
               <div class="col-6 text-end">Ticket médio: <strong class="text-light">R$ {{ data.segmentacao.servicos.ticket|floatformat:2 }}</strong></div>
               <div class="col-6">Custo peças OS: <strong class="text-light">R$ {{ data.segmentacao.servicos.custo|floatformat:2 }}</strong></div>
               <div class="col-6 text-end"><a href="/ordens/" class="text-warning text-decoration-none">Ver OS →</a></div>

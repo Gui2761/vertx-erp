@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}QR Code não cadastrado{% endblock %}
+{% block content %}
+<main class="container py-4" style="max-width: 640px;">
+  <div class="card card-body shadow-sm">
+    <h1 class="h4 mb-2">Equipamento não encontrado para este QR Code</h1>
+    <p class="text-muted small mb-3">
+      O código <code>{{ codigo_publico }}</code> não corresponde a nenhum equipamento cadastrado nesta organização.
+    </p>
+    <div class="d-flex flex-wrap gap-2">
+      {% if can_create %}
+      <a class="btn btn-primary" href="{% url 'equipamentos:equipamento_create' %}?codigo={{ codigo_publico|urlencode }}">
+        + Cadastrar novo equipamento
+      </a>
+      {% endif %}
+      <a class="btn btn-outline-secondary" href="{% url 'operacao:mobile_qr' %}">Voltar ao leitor QR</a>
+      <a class="btn btn-outline-secondary" href="{% url 'operacao:tecnico' %}">Voltar ao início</a>
+    </div>
+  </div>
+</main>
+{% endblock %}

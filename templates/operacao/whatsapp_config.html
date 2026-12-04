@@ -1,0 +1,109 @@
+{% extends 'base.html' %}
+{% block title %}Configurações · WhatsApp Business Cloud API{% endblock %}
+{% block content %}
+<main class="container-fluid py-3" style="max-width: 980px;">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+      <h1 class="h3 mb-0">Configurações → WhatsApp (Cloud API Oficial Meta)</h1>
+      <p class="small text-secondary mb-0">Cada organização conecta seu próprio número comercial na Meta Cloud API, sem chip, eSIM ou aparelho conectado.</p>
+    </div>
+    <div class="d-flex gap-2">
+      <a class="btn btn-outline-primary btn-sm" href="{% url 'operacao:whatsapp_inbox' %}">Abrir Caixa de Entrada</a>
+      <a class="btn btn-outline-secondary btn-sm" href="{% url 'operacao:configuracao' %}">Voltar</a>
+    </div>
+  </div>
+
+  <div class="row g-3 mb-3">
+    <div class="col-md-4">
+      <div class="card card-body h-100">
+        <div class="small text-secondary">Status da conexão</div>
+        <div class="mt-1">
+          {% if cfg and cfg.status_conexao == 'CONECTADO' %}
+            <span class="badge text-bg-success fs-6">{{ cfg.get_status_conexao_display }}</span>
+          {% elif cfg and cfg.status_conexao == 'ERRO' %}
+            <span class="badge text-bg-danger fs-6">{{ cfg.get_status_conexao_display }}</span>
+          {% elif cfg %}
+            <span class="badge text-bg-warning fs-6">{{ cfg.get_status_conexao_display }}</span>
+          {% else %}
+            <span class="badge text-bg-secondary fs-6">Não configurado</span>
+          {% endif %}
+        </div>
+        {% if cfg and cfg.verificado_em %}<div class="small text-muted mt-2">Verificado em: {{ cfg.verificado_em|date:'d/m/Y H:i' }}</div>{% endif %}
+        {% if cfg and cfg.ultimo_erro %}<div class="alert alert-danger py-1 px-2 small mt-2 mb-0">{{ cfg.ultimo_erro }}</div>{% endif %}
+      </div>
+    </div>
+    <div class="col-md-4">
+      <div class="card card-body h-100">
+        <div class="small text-secondary">Número comercial configurado</div>
+        <strong class="fs-5 mt-1">{{ cfg.numero_exibicao|default:'Aguardando configuração' }}</strong>
+        {% if cfg and cfg.nome_exibicao %}<div class="small text-muted">{{ cfg.nome_exibicao }}</div>{% endif %}
+      </div>
+    </div>
+    <div class="col-md-4">
+      <div class="card card-body h-100">
+        <div class="small text-secondary">Link direto de atendimento</div>
+        {% if cfg and cfg.link_atendimento %}
+          <a href="{{ cfg.link_atendimento }}" target="_blank" rel="noopener" class="fw-semibold mt-1 text-break">{{ cfg.link_atendimento }}</a>
+        {% else %}
+          <span class="text-muted small mt-1">Informe o número comercial para gerar o link wa.me</span>
+        {% endif %}
+        <div class="small text-secondary mt-2">Webhook Meta Callback:</div>
+        <code class="small text-break">{{ webhook_url }}</code>
+      </div>
+    </div>
+  </div>
+
+  <div class="card card-body shadow-sm mb-3">
+    <form method="post" class="row g-3">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="salvar">
+      <div class="col-12">
+        <div class="form-check form-switch">
+          <input class="form-check-input" type="checkbox" name="ativo" id="id_wa_ativo" {% if cfg and cfg.ativo %}checked{% endif %}>
+          <label class="form-check-label fw-semibold" for="id_wa_ativo">Ativar atendimento oficial WhatsApp Cloud API para {{ request.organization.display_name }}</label>
+        </div>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label fw-semibold" for="id_waba_id">WABA ID (WhatsApp Business Account)</label>
+        <input type="text" class="form-control" id="id_waba_id" name="waba_id" value="{{ cfg.waba_id|default:'' }}" placeholder="Ex: 10928374650192">
+      </div>
+      <div class="col-md-4">
+        <label class="form-label fw-semibold" for="id_phone_number_id">Phone Number ID (Meta)</label>
+        <input type="text" class="form-control" id="id_phone_number_id" name="phone_number_id" value="{{ cfg.phone_number_id|default:'' }}" placeholder="Ex: 39281746501928">
+      </div>
+      <div class="col-md-4">
+        <label class="form-label fw-semibold" for="id_numero_exibicao">Número comercial exibido</label>
+        <input type="text" class="form-control" id="id_numero_exibicao" name="numero_exibicao" value="{{ cfg.numero_exibicao|default:'' }}" placeholder="+55 79 99999-9999">
+      </div>
+      <div class="col-md-4">
+        <label class="form-label fw-semibold" for="id_nome_exibicao">Nome comercial verificado</label>
+        <input type="text" class="form-control" id="id_nome_exibicao" name="nome_exibicao" value="{{ cfg.nome_exibicao|default:'' }}" placeholder="{{ request.organization.display_name }}">
+      </div>
+      <div class="col-md-4">
+        <label class="form-label fw-semibold" for="id_access_token">Access Token permanente (Cloud API)</label>
+        <input type="password" class="form-control" id="id_access_token" name="access_token" autocomplete="new-password" placeholder="{% if token_mask %}Atual: {{ token_mask }} (vazio mantém){% else %}EAAG...{% endif %}">
+      </div>
+      <div class="col-md-4">
+        <label class="form-label fw-semibold" for="id_app_secret">App Secret Meta (validação HMAC webhook)</label>
+        <input type="password" class="form-control" id="id_app_secret" name="app_secret" autocomplete="new-password" placeholder="{% if app_secret_mask %}Atual: {{ app_secret_mask }} (vazio mantém){% else %}Chave secreta do App Meta{% endif %}">
+      </div>
+      <div class="col-md-6">
+        <label class="form-label fw-semibold" for="id_verify_token">Verify Token do Webhook</label>
+        <input type="text" class="form-control" id="id_verify_token" name="verify_token" value="{{ cfg.verify_token|default:'' }}" placeholder="Deixe em branco para gerar automaticamente">
+      </div>
+      <div class="col-12 d-flex flex-wrap gap-2">
+        <button type="submit" class="btn btn-primary">Salvar credenciais da organização</button>
+      </div>
+    </form>
+
+    {% if cfg and cfg.phone_number_id %}
+    <hr class="my-3">
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="verificar">
+      <button type="submit" class="btn btn-outline-success">Verificar número na Plataforma Meta Cloud API</button>
+    </form>
+    {% endif %}
+  </div>
+</main>
+{% endblock %}

@@ -204,6 +204,10 @@ def autorizar_contrato_e_unidade(user, contrato_id: int | None, unidade_id: int 
 def autorizar_cadastro_equipamento(user, *, cliente_id: int, unidade_id: int | None = None) -> None:
     if is_contractor_manager(user):
         return
+    if effective_role(user) == 'TECNICO':
+        from operacao.technician_access import autorizar_cliente_unidade_tecnico
+        autorizar_cliente_unidade_tecnico(user, cliente_id=cliente_id, unidade_id=unidade_id)
+        return
     if effective_role(user) in ('DIRETOR_HOSPITAL', 'GERENTE_UBS', 'SUPERVISOR_CONTRATO'):
         cids = allowed_contract_ids(user)
         if not g.Contrato.objects.filter(pk__in=cids, cliente_id=cliente_id).exists():

@@ -238,25 +238,16 @@ def necessidade_peca(user, pk, form):
             exigir_observacao=False,
             notificar=True,
         )
-    from .notifications import deliver
-    deliver(
-        f'peca-necessaria:{need.pk}',
-        'Peça necessária para atendimento',
-        f'{order.numero} · {need.peca} · {need.quantidade}{previsao_txt}',
-        ['ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'ESTOQUE'],
-        '/estoque/necessidades/',
-        event_type='os.peca_solicitada',
-        ordem_id=order.pk,
-        contrato_id=order.contrato_id,
-        unidade_id=order.unidade_id,
-        priority=need.urgencia,
-    )
+    from . import stock
+    stock.notificar_necessidade_criada(need)
     return need
 
 
 @transaction.atomic
 def comprar_necessidade(user, pk):
-    require(user, 'estoque_escrever')
+    from gestao.permissions import allowed
+    if not (allowed(user, 'compras') or allowed(user, 'estoque_escrever')):
+        require(user, 'compras')
     need = m.NecessidadePecaOS.objects.get(pk=pk)
     order = OrdemServico.objects.select_for_update().get(pk=need.ordem_id)
     need = m.NecessidadePecaOS.objects.select_for_update().get(pk=pk)
@@ -289,7 +280,7 @@ def comprar_necessidade(user, pk):
     deliver(
         f'peca-compra:{need.pk}:{purchase.pk}',
         f'Compra gerada para peça da {order.numero}',
-        f'{need.peca} · {quantity} un. · Compra #{purchase.pk}',
+        f'{need.peca} · {quantity} un. · Compra {purchase}',
         ['ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'ESTOQUE', 'COMPRAS'],
         f'/ordens/{order.pk}/',
         assigned=assigned_user,
@@ -298,6 +289,8 @@ def comprar_necessidade(user, pk):
         contrato_id=order.contrato_id,
         unidade_id=order.unidade_id,
     )
+    from . import stock
+    stock.sincronizar_avisos_compra_os(purchase=purchase)
     return purchase
 
 
@@ -518,6 +511,8 @@ def compra_acao(user, pk, action, quotation_id=None):
         raise ValidationError('Transição de compra inválida.')
     gs.write(purchase)
     gs.audit(user, 'COMPRA_' + purchase.status, purchase, {'status': {'anterior': old, 'posterior': purchase.status}})
+    from . import stock
+    stock.sincronizar_avisos_compra_os(purchase=purchase)
     return purchase
 
 
@@ -593,22 +588,14 @@ def receber_compra(user, pk, lines, request_id, deposito_id=None, recebido_em=No
         gs.write(purchase)
     gs.audit(user, 'COMPRA_RECEBIMENTO', receipt, {'compra': pk, 'itens': normalized, 'concluida': complete, 'conta': purchase.conta_id})
     from .notifications import deliver
-    deliver(f'compra-recebida:{receipt.pk}', 'Compra recebida' if complete else 'Recebimento parcial de compra', str(purchase), ['ADMIN', 'GESTOR', 'ESTOQUE'], f'/compras/{pk}/')
-    for need in m.NecessidadePecaOS.objects.filter(compra=purchase, resolvida_em__isnull=True).select_related('ordem__tecnico__usuario', 'peca'):
-        ord_obj = need.ordem
-        assigned_user = ord_obj.tecnico.usuario if ord_obj.tecnico_id and ord_obj.tecnico.usuario_id else None
-        deliver(
-            f'peca-recebida:{need.pk}:{receipt.pk}',
-            f'Peça recebida para {ord_obj.numero}',
-            f'{need.peca} disponível no estoque após recebimento da compra #{purchase.pk}.',
-            ['ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'ESTOQUE'],
-            f'/ordens/{ord_obj.pk}/',
-            assigned=assigned_user,
-            event_type='os.status_alterado',
-            ordem_id=ord_obj.pk,
-            contrato_id=ord_obj.contrato_id,
-            unidade_id=ord_obj.unidade_id,
-        )
+    deliver(f'compra-recebida:{receipt.pk}', 'Compra recebida' if complete else 'Recebimento parcial de compra', str(purchase), ['ADMIN', 'GESTOR', 'ESTOQUE', 'COMPRAS'], f'/compras/{pk}/')
+    from . import stock
+    stock.notificar_chegada_pecas_os(
+        [item.peca_id for item in purchase.itens.all()],
+        purchase=purchase,
+        receipt=receipt,
+        deposito_id=depot.pk,
+    )
     return receipt
 
 @transaction.atomic

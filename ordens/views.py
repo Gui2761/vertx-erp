@@ -71,14 +71,21 @@ def lista(request):
     elif cust == 'devolucao':
         qs = qs.exclude(status=Status.CANCELADA).filter(Q(status=Status.AG_DEVOLUCAO) | Q(aguardando_devolucao=True, equipamento_devolvido=False))
     elif cust == 'pecas':
-        qs = qs.exclude(status__in=STATUS_ENCERRADOS_OS).filter(Q(status=Status.AG_PECA) | Q(necessidades_pecas__resolvida_em__isnull=True)).distinct()
+        from operacao.os_workflow import filtrar_os_aguardando_pecas
+        qs = filtrar_os_aguardando_pecas(qs)
     if request.GET.get('atrasadas') == '1':
         qs = qs.filter(prazo__lt=timezone.now()).exclude(status__in=['FINALIZADA', 'APROVADA', 'FATURADA', 'CANCELADA'])
     page = Paginator(qs, 20).get_page(request.GET.get('page'))
+    role = effective_role(request.user) if 'effective_role' in dir() else None
+    from platform_core.access import effective_role as _eff_role
+    from operacao.technician_access import technician_scope as _tech_scope
+    is_gestor = services.gestor(request.user)
+    can_create_os = is_gestor or (_eff_role(request.user) == 'TECNICO' and bool(_tech_scope(request.user)['client_ids']))
     return render(request, 'ordens/lista.html', {
         'ordens': page,
         'page_obj': page,
-        'gestor': services.gestor(request.user),
+        'gestor': is_gestor,
+        'can_create_os': can_create_os,
         'status_choices': Status.choices,
         'atividade_choices': StatusAtividadeTecnica.choices,
         'custodia': custodia,
@@ -89,16 +96,45 @@ def _form_context_extras(user):
     from clientes.models import Unidade
     from equipamentos.models import CategoriaEquipamento, Equipamento
     from gestao.models import Contrato
+    from platform_core.access import effective_role
 
-    unidades = list(Unidade.objects.filter(ativo=True).values('id', 'nome', 'cliente_id', 'tipo'))
+    is_gestor = services.gestor(user)
+    if is_gestor:
+        unidades = list(Unidade.objects.filter(ativo=True).values('id', 'nome', 'cliente_id', 'tipo'))
+        contratos_qs = Contrato.objects.exclude(status__in=['SUSPENSO', 'ENCERRADO']).prefetch_related('unidades')
+        equipamentos = list(Equipamento.objects.values('id', 'nome', 'cliente_id', 'unidade_id'))
+        can_quick = True
+        can_unit = True
+    elif effective_role(user) == 'TECNICO':
+        from operacao.technician_access import (
+            authorized_equipments_queryset,
+            authorized_units_queryset,
+            technician_scope,
+        )
+        scope = technician_scope(user)
+        unidades = list(authorized_units_queryset(user).values('id', 'nome', 'cliente_id', 'tipo'))
+        contratos_qs = Contrato.objects.filter(pk__in=scope['contract_ids']).exclude(
+            status__in=['SUSPENSO', 'ENCERRADO']
+        ).prefetch_related('unidades')
+        equipamentos = list(
+            authorized_equipments_queryset(user, include_unlinked=True).values('id', 'nome', 'cliente_id', 'unidade_id')
+        )
+        has_scope = bool(scope['client_ids'])
+        can_quick = has_scope
+        can_unit = has_scope
+    else:
+        unidades, contratos_qs, equipamentos = [], Contrato.objects.none(), []
+        can_quick = False
+        can_unit = False
+
     contratos = [
         {'id': c.pk, 'numero': c.numero, 'cliente_id': c.cliente_id, 'unidades': list(c.unidades.values_list('pk', flat=True))}
-        for c in Contrato.objects.exclude(status__in=['SUSPENSO', 'ENCERRADO']).prefetch_related('unidades')
+        for c in contratos_qs
     ]
-    equipamentos = list(Equipamento.objects.values('id', 'nome', 'cliente_id', 'unidade_id'))
     return {
         'opcoes_os_json': {'unidades': unidades, 'contratos': contratos, 'equipamentos': equipamentos},
-        'can_quick_equipment': services.gestor(user),
+        'can_quick_equipment': can_quick,
+        'can_create_unit': can_unit,
         'categorias_equipamento': list(CategoriaEquipamento.objects.all()),
     }
 
@@ -106,8 +142,77 @@ def _form_context_extras(user):
 @login_required
 @require_http_methods(['GET', 'POST'])
 def criar(request):
-    services.autorizar(request.user, administrativo=True)
-    form = OrdemForm(request.POST or None)
+    from contas.models import Tecnico
+    from clientes.models import Cliente
+    from gestao.models import Contrato
+    from operacao.technician_access import (
+        authorized_equipments_queryset,
+        authorized_units_queryset,
+        autorizar_cliente_unidade_tecnico,
+        scoped_records,
+        technician_scope,
+    )
+    from platform_core.access import effective_role, require_erp
+
+    require_erp(request.user)
+    is_gestor = services.gestor(request.user)
+    role = effective_role(request.user)
+    if not is_gestor and role != 'TECNICO':
+        raise PermissionDenied('Você não tem autorização para abrir Ordem de Serviço.')
+
+    tech_profile = None
+    initial = {}
+    for key in ('cliente', 'unidade', 'contrato', 'equipamento'):
+        val = (request.GET.get(key) or '').strip()
+        if val.isdigit():
+            initial[key] = int(val)
+    if (request.GET.get('created_unidade') or '').isdigit():
+        initial['unidade'] = int(request.GET['created_unidade'])
+    if (request.GET.get('created_equipamento') or '').isdigit():
+        initial['equipamento'] = int(request.GET['created_equipamento'])
+
+    if not is_gestor:
+        scope = technician_scope(request.user)
+        tech_profile = Tecnico.objects.filter(usuario=request.user, ativo=True).first()
+        if not tech_profile or not scope['client_ids']:
+            raise PermissionDenied('Técnico sem cliente ou contrato autorizado para abrir OS em campo.')
+        initial['tecnico'] = tech_profile.pk
+        if request.method == 'POST':
+            raw_cid = request.POST.get('cliente')
+            if not raw_cid or not str(raw_cid).isdigit():
+                raise PermissionDenied('Selecione um cliente autorizado para o técnico.')
+            raw_uid = request.POST.get('unidade')
+            raw_ctrid = request.POST.get('contrato')
+            raw_eqid = request.POST.get('equipamento')
+            autorizar_cliente_unidade_tecnico(
+                request.user,
+                cliente_id=int(raw_cid),
+                unidade_id=int(raw_uid) if raw_uid and str(raw_uid).isdigit() else None,
+                contrato_id=int(raw_ctrid) if raw_ctrid and str(raw_ctrid).isdigit() else None,
+            )
+            if raw_eqid and str(raw_eqid).isdigit():
+                if not authorized_equipments_queryset(
+                    request.user,
+                    cliente_id=int(raw_cid),
+                    unidade_id=int(raw_uid) if raw_uid and str(raw_uid).isdigit() else None,
+                    include_unlinked=True,
+                ).filter(pk=int(raw_eqid)).exists():
+                    raise PermissionDenied('Equipamento fora do escopo autorizado para este técnico.')
+
+    form = OrdemForm(request.POST or None, initial=initial if request.method == 'GET' else None)
+    if not is_gestor:
+        form.fields['cliente'].queryset = scoped_records(
+            request.user, Cliente.objects.filter(ativo=True), 'cliente'
+        )
+        form.fields['unidade'].queryset = authorized_units_queryset(request.user)
+        form.fields['contrato'].queryset = Contrato.objects.filter(pk__in=scope['contract_ids'])
+        form.fields['equipamento'].queryset = authorized_equipments_queryset(
+            request.user, include_unlinked=True
+        )
+        form.fields['tecnico'].queryset = Tecnico.objects.filter(pk=tech_profile.pk)
+        form.fields['tecnico'].initial = tech_profile.pk
+        form.fields['auxiliares'].queryset = Tecnico.objects.none()
+
     if request.method == 'POST' and form.is_valid():
         try:
             ordem = services.criar(request.user, form)
@@ -130,14 +235,27 @@ def detalhe(request, pk):
     assinaturas = ordem.assinaturas.select_related('conferencia').order_by('-ciclo')
     assinatura = assinaturas.filter(ciclo=ordem.ciclo).first()
     dados = assinatura.conferencia.dados if assinatura else services.snapshot(ordem, ordem.localizacoes.filter(ciclo=ordem.ciclo, evento='FINAL').last())
+    is_gestor = services.gestor(request.user)
     eq_disponiveis = []
     if ordem.equipamento_vinculo_pendente or not ordem.equipamento_id:
-        eq_disponiveis = list(Equipamento.objects.filter(cliente=ordem.cliente).order_by('nome'))
+        if is_gestor:
+            eq_disponiveis = list(Equipamento.objects.filter(cliente=ordem.cliente).order_by('nome'))
+        else:
+            from operacao.technician_access import authorized_equipments_queryset
+            eq_disponiveis = list(
+                authorized_equipments_queryset(
+                    request.user,
+                    cliente_id=ordem.cliente_id,
+                    unidade_id=ordem.unidade_id,
+                    include_unlinked=True,
+                ).order_by('nome')
+            )
 
     atendimentos = list(ordem.atendimentos.select_related('tecnico', 'usuario_responsavel').order_by('sequencia'))
     termos_equipamento = list(ordem.termos_equipamento.select_related('usuario_registro', 'tecnico').order_by('emitido_em', 'pk'))
     timeline_cronologica = historico_cronologico_os(ordem)
     necessidades_abertas = list(ordem.necessidades_pecas.select_related('peca', 'deposito', 'compra').order_by('-pk'))
+    tem_necessidade_peca_aberta = any(item.resolvida_em is None for item in necessidades_abertas)
 
     bloqueio_encerramento = ''
     try:
@@ -177,6 +295,7 @@ def detalhe(request, pk):
         'assinatura': assinatura,
         'assinaturas': assinaturas,
         'gestor': is_gestor,
+        'pode_regularizar_vinculo': is_gestor or (role == 'TECNICO' and not (ordem.status in STATUS_ENCERRADOS_OS)),
         'role': role,
         'foto_form': FotoForm(),
         'reabrir_form': ReabrirForm(),
@@ -185,6 +304,7 @@ def detalhe(request, pk):
         'termos_equipamento': termos_equipamento,
         'timeline_cronologica': timeline_cronologica,
         'necessidades_abertas': necessidades_abertas,
+        'tem_necessidade_peca_aberta': tem_necessidade_peca_aberta,
         'transicao_form': transicao_form,
         'visita_form': visita_form,
         'concluir_form': concluir_form,

@@ -563,4 +563,268 @@ def report_purchase(user, report_id, selection, depot_id, due, request_id, reaso
     for row in rows:
         m.ItemCompra.objects.create(compra=purchase,peca=row.peca,quantidade=Decimal(normalized[str(row.pk)]),custo_unitario=Decimal(row.dados['custo']),relatorio_item=row)
     gs.audit(user,'COMPRA_GERADA_RELATORIO',purchase,{'relatorio':report.pk,'selecao':normalized,'justificativa':reason})
+    sincronizar_avisos_compra_os(purchase=purchase)
     return purchase
+
+
+def _covering_purchase(need):
+    """Localiza pedido/solicitação de compra em aberto que cubra a peça necessária da OS."""
+    if need.compra_id and need.compra.status in ('RASCUNHO', 'APROVADA', 'PEDIDO'):
+        return need.compra
+    candidates = list(
+        m.ItemCompra.objects.filter(
+            peca=need.peca,
+            compra__status__in=('PEDIDO', 'APROVADA', 'RASCUNHO'),
+        )
+        .select_related('compra')
+        .order_by('compra__previsao_recebimento', 'compra_id')
+    )
+    priority = {'PEDIDO': 0, 'APROVADA': 1, 'RASCUNHO': 2}
+    candidates.sort(
+        key=lambda item: (
+            0 if item.compra.deposito_id == need.deposito_id else 1,
+            priority.get(item.compra.status, 9),
+            item.compra.previsao_recebimento or timezone.datetime.max.date(),
+            item.compra_id,
+        )
+    )
+    for item in candidates:
+        if item.quantidade_pendente > ZERO:
+            return item.compra
+    return None
+
+
+def avaliar_necessidade_compra(need, today=None):
+    """Relaciona NecessidadePecaOS ao saldo livre (depósito e empresa), falta a comprar e pedido/ETA."""
+    today = today or timezone.localdate()
+    part = need.peca
+    requested = need_remaining(need)
+    depot_valid = total(valid_lots(part, depot=need.deposito, today=today))
+    depot_reserved = total(active_reservations(part, depot=need.deposito))
+    depot_available = max(ZERO, depot_valid - depot_reserved)
+    shortfall_depot = max(ZERO, requested - depot_available)
+
+    org_valid = total(valid_lots(part, today=today))
+    org_reserved = total(active_reservations(part))
+    org_available = max(ZERO, org_valid - org_reserved)
+    shortfall_buy = max(ZERO, requested - org_available)
+
+    covering = _covering_purchase(need)
+    pending_purchase_qty = sum(
+        (
+            item.quantidade_pendente
+            for item in m.ItemCompra.objects.filter(
+                peca=part,
+                compra__status__in=('RASCUNHO', 'APROVADA', 'PEDIDO'),
+            ).select_related('compra')
+        ),
+        ZERO,
+    )
+    eta = (covering.previsao_recebimento if covering else None) or need.previsao_atendimento
+    return {
+        'restante': requested,
+        'disponivel_deposito': depot_available,
+        'disponivel_empresa': org_available,
+        'falta_deposito': shortfall_depot,
+        'falta_comprar': shortfall_buy,
+        'em_compra_aberto': pending_purchase_qty,
+        'compra_cobrindo': covering,
+        'previsao_chegada': eta,
+        'saldo_atende': shortfall_depot == ZERO,
+        'estoque_global_atende': shortfall_buy == ZERO,
+    }
+
+
+def formatar_aviso_compra_necessidade(need, info=None):
+    """Monta título, mensagem detalhada (peça, qtd comprar, urgência, cliente, unidade, pedido/ETA) e link da OS."""
+    info = info or avaliar_necessidade_compra(need)
+    order = need.ordem
+    unit_label = str(order.unidade) if order.unidade_id else 'Sem unidade'
+    if info['falta_comprar'] > ZERO:
+        title = f'Comprar peça para {order.numero} · {need.peca.sku or need.peca.descricao}'
+        qty_text = f'Falta comprar {info["falta_comprar"]} (saldo livre: {info["disponivel_empresa"]} · neces.: {info["restante"]})'
+    elif info['falta_deposito'] > ZERO:
+        title = f'Transferir/reservar peça para {order.numero}'
+        qty_text = f'Falta {info["falta_deposito"]} no depósito {need.deposito} (há {info["disponivel_empresa"]} em outro depósito)'
+    else:
+        title = f'Peça disponível em estoque · {order.numero}'
+        qty_text = f'Saldo disponível ({info["disponivel_deposito"]}) atende {info["restante"]} para separar/reservar'
+    parts = [
+        f'Peça: {need.peca}',
+        qty_text,
+        f'Urgência: {need.get_urgencia_display()}',
+        f'Cliente: {order.cliente}',
+        f'Unidade: {unit_label}',
+        f'OS: {order.numero}',
+    ]
+    covering = info.get('compra_cobrindo')
+    if covering:
+        eta_str = info['previsao_chegada'].strftime('%d/%m/%Y') if info.get('previsao_chegada') else 'A definir'
+        parts.append(f'Pedido {covering} ({covering.get_status_display()}) · Previsão de chegada: {eta_str}')
+    return title[:180], ' · '.join(parts), f'/ordens/{order.pk}/'
+
+
+def notificar_necessidade_criada(need):
+    """Emite aviso da necessidade considerando saldo livre: comprador é avisado quando faltar saldo."""
+    from .notifications import deliver
+    order = need.ordem
+    info = avaliar_necessidade_compra(need)
+    if info['restante'] <= ZERO:
+        return info
+    title, msg, link = formatar_aviso_compra_necessidade(need, info)
+    if info['falta_comprar'] > ZERO:
+        roles = ['COMPRAS', 'ESTOQUE', 'ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA']
+    else:
+        roles = ['ESTOQUE', 'ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA']
+        now = timezone.now()
+        for stale in m.Notificacao.objects.filter(
+            chave=f'peca-necessaria:{need.pk}',
+            resolvida_em__isnull=True,
+            usuario__memberships__organization=need.organization,
+            usuario__memberships__role='COMPRAS',
+        ).distinct():
+            stale.resolvida_em = now
+            stale.save(update_fields=['resolvida_em'])
+    assigned = order.tecnico.usuario if order.tecnico_id and order.tecnico.usuario_id else None
+    deliver(
+        f'peca-necessaria:{need.pk}',
+        title,
+        msg,
+        roles,
+        link,
+        assigned=assigned,
+        ordem_id=order.pk,
+        contrato_id=getattr(order, 'contrato_id', None),
+        unidade_id=getattr(order, 'unidade_id', None),
+        priority=need.urgencia or 'NORMAL',
+        update_existing=True,
+    )
+    return info
+
+
+def sincronizar_avisos_compra_os(purchase=None, peca_ids=None):
+    """Atualiza avisos de necessidades abertas quando surge pedido cobrindo a falta ou muda a previsão."""
+    if purchase is not None and peca_ids is None:
+        peca_ids = list(purchase.itens.values_list('peca_id', flat=True))
+    qs = (
+        m.NecessidadePecaOS.objects.filter(resolvida_em__isnull=True)
+        .exclude(ordem__status__in=m.ENCERRADAS)
+        .select_related('ordem__cliente', 'ordem__unidade', 'ordem__tecnico__usuario', 'peca', 'deposito', 'compra')
+    )
+    if peca_ids is not None:
+        qs = qs.filter(Q(peca_id__in=peca_ids) | (Q(compra=purchase) if purchase is not None else Q()))
+    for need in qs:
+        notificar_necessidade_criada(need)
+
+
+def sincronizar_avisos_necessidades_os(user=None, own_only=False):
+    """Sincroniza avisos pendentes de peças na OS com o saldo atual do estoque."""
+    from ordens.services import visiveis
+    from .models import ENCERRADAS, NecessidadePecaOS
+    qs = (
+        NecessidadePecaOS.objects.filter(resolvida_em__isnull=True)
+        .exclude(ordem__status__in=ENCERRADAS)
+        .select_related('ordem__cliente', 'ordem__unidade', 'ordem__tecnico__usuario', 'peca', 'deposito', 'compra')
+    )
+    if own_only and user is not None:
+        qs = qs.filter(ordem__in=visiveis(user))
+    active_keys = set()
+    for need in qs:
+        info = avaliar_necessidade_compra(need)
+        if info['restante'] <= ZERO:
+            continue
+        key = f'peca-necessaria:{need.pk}'
+        active_keys.add(key)
+        notificar_necessidade_criada(need)
+    if not own_only:
+        now = timezone.now()
+        for stale in m.Notificacao.objects.filter(chave__startswith='peca-necessaria:', resolvida_em__isnull=True).exclude(chave__in=active_keys):
+            stale.resolvida_em = now
+            stale.save(update_fields=['resolvida_em'])
+
+
+def notificar_chegada_pecas_os(peca_ids, *, purchase=None, receipt=None, movement=None, deposito_id=None):
+    """Avisa Assistência Técnica e técnico responsável quando peça necessária chega/entra em estoque."""
+    from .notifications import deliver
+    part_ids = [pid for pid in set(peca_ids or []) if pid]
+    if not part_ids and not purchase:
+        return 0
+    filt = Q(peca_id__in=part_ids) if part_ids else Q()
+    if purchase is not None:
+        filt = filt | Q(compra=purchase)
+    needs = (
+        m.NecessidadePecaOS.objects.filter(filt, resolvida_em__isnull=True)
+        .exclude(ordem__status__in=m.ENCERRADAS)
+        .select_related('ordem__cliente', 'ordem__unidade', 'ordem__tecnico__usuario', 'peca', 'deposito')
+        .prefetch_related('ordem__auxiliares__usuario')
+    )
+    notified = 0
+    suffix = str(receipt.pk) if receipt is not None else (f'mov-{movement.pk}' if movement is not None else 'entrada')
+    for need in needs:
+        info = avaliar_necessidade_compra(need)
+        direct_purchase_match = purchase is not None and need.compra_id == purchase.pk
+        depot_stock_match = (deposito_id == need.deposito_id and info['disponivel_deposito'] > ZERO) or info['saldo_atende']
+        if not (direct_purchase_match or depot_stock_match):
+            continue
+        order = need.ordem
+        unit_label = str(order.unidade) if order.unidade_id else 'Sem unidade'
+        assigned = order.tecnico.usuario if order.tecnico_id and order.tecnico.usuario_id else None
+        msg = (
+            f'Peça {need.peca} disponível em {need.deposito} para retomar atendimento da {order.numero} '
+            f'({order.cliente} · {unit_label}).'
+        )
+        deliver(
+            f'peca-recebida:{need.pk}:{suffix}',
+            f'Peça chegou · Retomar {order.numero}',
+            msg,
+            ['GERENTE_ASSISTENCIA', 'PLANEJADOR', 'ADMIN', 'GESTOR', 'ESTOQUE', 'COMPRAS'],
+            f'/ordens/{order.pk}/',
+            assigned=assigned,
+            event_type='os.atualizada',
+            ordem_id=order.pk,
+            contrato_id=getattr(order, 'contrato_id', None),
+            unidade_id=getattr(order, 'unidade_id', None),
+            priority=need.urgencia or 'NORMAL',
+        )
+        for aux in order.auxiliares.filter(ativo=True, usuario__isnull=False):
+            if assigned and aux.usuario_id == assigned.pk:
+                continue
+            deliver(
+                f'peca-recebida:{need.pk}:{suffix}:aux:{aux.usuario_id}',
+                f'Peça chegou · Retomar {order.numero}',
+                msg,
+                [],
+                f'/ordens/{order.pk}/',
+                assigned=aux.usuario,
+                event_type='os.atualizada',
+                ordem_id=order.pk,
+                contrato_id=getattr(order, 'contrato_id', None),
+                unidade_id=getattr(order, 'unidade_id', None),
+                priority=need.urgencia or 'NORMAL',
+            )
+        if info['saldo_atende'] or info['estoque_global_atende']:
+            now = timezone.now()
+            for stale in m.Notificacao.objects.filter(
+                chave=f'peca-necessaria:{need.pk}',
+                resolvida_em__isnull=True,
+            ):
+                stale.resolvida_em = now
+                stale.save(update_fields=['resolvida_em'])
+        notified += 1
+    return notified
+
+
+def listar_pendencias_compra_os():
+    """Lista necessidades de peças de OS abertas com cálculo de saldo, falta a comprar e pedido/ETA."""
+    needs = (
+        m.NecessidadePecaOS.objects.filter(resolvida_em__isnull=True)
+        .exclude(ordem__status__in=m.ENCERRADAS)
+        .select_related('ordem__cliente', 'ordem__unidade', 'peca', 'deposito', 'compra')
+        .order_by('-criado_em', '-pk')
+    )
+    rows = []
+    for need in needs:
+        info = avaliar_necessidade_compra(need)
+        if info['restante'] > ZERO:
+            rows.append({'need': need, **info})
+    return rows

@@ -81,7 +81,10 @@ def _menu_uncached(request):
         return {'technician_experience': True, 'can_operational_panel': False,
                 'technician_navigation': allowed}
     if membership and membership.role in ['PLANEJADOR','ATENDIMENTO'] and not (match and match.app_name=='platform_core'):
-        links=[{'label':'Planejamento','url':'/planejamento/','icon':'calendar'}]
+        links=[
+            {'label':'Planejamento','url':'/planejamento/','icon':'calendar'},
+            {'label':'WhatsApp Atendimento','url':'/atendimento/whatsapp/','icon':'chat-square-text'},
+        ]
         if panel_access:
             links.append({'label':'Painel de TV (Operações)','url':'/painel-operacional/','icon':'grid'})
         return {'can_operational_panel':panel_access,'executive_navigation':[{'title':'ASSISTÊNCIA','links':links}]}
@@ -145,15 +148,15 @@ def _menu_uncached(request):
         return {'can_operational_panel':panel_access}
     groups=[
         ('INÍCIO',[('Painel Geral','/assistencia/','grid'),('Gestão Executiva (DRE)','/gestao/executiva/','chart')]),
-        ('ASSISTÊNCIA',[('Ordens de Serviço','/ordens/','clipboard2-pulse'),('Chamados Técnicos','/chamados/','telephone'),('Portal Contratual (UBS/Contratos)','/contrato-portal/','telephone'),('Dashboard SLA Contratos','/contrato-portal/dashboard/','chart'),('Acessos ao Contrato & Unidades','/contrato-portal/acessos/','person-check'),('Preventivas','/preventivas/','calendar-check'),('Planejamento','/planejamento/','calendar3')]),
+        ('ASSISTÊNCIA',[('Ordens de Serviço','/ordens/','clipboard2-pulse'),('Chamados Técnicos','/chamados/','telephone'),('WhatsApp Atendimento','/atendimento/whatsapp/','chat-square-text'),('Portal Contratual (UBS/Contratos)','/contrato-portal/','telephone'),('Dashboard SLA Contratos','/contrato-portal/dashboard/','chart'),('Acessos ao Contrato & Unidades','/contrato-portal/acessos/','person-check'),('Preventivas','/preventivas/','calendar-check'),('Planejamento','/planejamento/','calendar3')]),
         ('COMERCIAL',[('Vendas e loja','/vendas/','bag'),('Orçamentos & Atacado','/orcamentos/','file-earmark-ruled'),('Contratos & Licitações','/contratos/','file-earmark-text'),('Market & Pricing','/comercial/pricing/','bar-chart'),('VERTYX Licita (PNCP)','/comercial/licita/','file-earmark-ruled')]),
-        ('ESTOQUE',[('Painel do estoque','/estoque/painel/','box-seam'),('Produtos e Peças','/estoque/','box-seam'),('Movimentações & Lotes','/estoque/movimentar/','arrow-left-right'),('Depósitos & Inventário','/depositos/','buildings')]),
-        ('COMPRAS',[('Compras e Pedidos','/compras/','cart'),('Cotações','/compras/?cotacoes=1','chat-square-text'),('Fornecedores','/estoque/fornecedores/','person-vcard')]),
+        ('ESTOQUE',[('Painel do estoque','/estoque/painel/','box-seam'),('Produtos e Peças','/estoque/','box-seam'),('Peças necessárias (OS)','/estoque/necessidades/','wrench'),('Movimentações & Lotes','/estoque/movimentar/','arrow-left-right'),('Depósitos & Inventário','/depositos/','buildings')]),
+        ('COMPRAS',[('Compras e Pedidos','/compras/','cart'),('Peças para OS','/estoque/necessidades/','wrench'),('Compras pendentes','/relatorios/compras_pendentes/','clock-history'),('Cotações','/compras/?cotacoes=1','chat-square-text'),('Fornecedores','/estoque/fornecedores/','person-vcard')]),
         ('FINANCEIRO',[('Dashboard','/financeiro/','cash-stack'),('Maquinetas & Taxas','/financeiro/maquinetas/','credit-card'),('Contas a receber','/financeiro/lancamentos/?tipo=RECEBER','arrow-down-circle'),('Contas a pagar','/financeiro/lancamentos/?tipo=PAGAR','arrow-up-circle'),('Bancos e Caixas','/bancos/','bank'),('Movimentações & Conciliação','/financeiro/movimentacoes/','arrows')]),
         ('FISCAL',[('Painel fiscal','/fiscal/nfse/','speedometer2'),('Nova NFS-e','/fiscal/nfse/nova/','file-earmark-plus'),('Emissão simplificada','/fiscal/nfse/simplificada/','lightning-charge'),('Faturamento de contratos','/fiscal/nfse/contratos/','file-earmark-text'),('Notas emitidas','/fiscal/nfse/notas/?status=AUTORIZADA','check-circle'),('Rascunhos','/fiscal/nfse/notas/?status=RASCUNHO','pencil-square'),('Notas rejeitadas','/fiscal/nfse/notas/?status=REJEITADA','exclamation-triangle'),('Notas canceladas','/fiscal/nfse/notas/?status=CANCELADA','x-circle'),('Modelos de emissão','/fiscal/nfse/modelos/','files'),('Configurações tributárias','/fiscal/nfse/tributacao/','percent'),('Integrações fiscais','/fiscal/configuracao/','sliders'),('Exportação contábil','/fiscal/nfse/contabilidade/','download'),('Central Fiscal (NF-e / NFC-e)','/fiscal/hub/','file-earmark-check'),('VERTYX Contábil (Carteira)','/fiscal/carteira/','briefcase')]),
         ('CADASTROS',[('Clientes e Unidades','/clientes/','people'),('Equipamentos','/equipamentos/','heart-pulse'),('Técnicos','/contas/tecnicos/','person-gear'),('Carga em massa (Excel)','/integracoes/migracao/','stock')]),
         ('RELATÓRIOS',[('Relatórios','/relatorios/','bar-chart'),('Gestão Executiva','/gestao/executiva/','chart')]),
-        ('CONFIGURAÇÕES',[('Configurações','/configuracoes/','gear'),('Maquinetas & Cartões','/financeiro/maquinetas/','credit-card'),('Usuários','/contas/usuarios/','person-check'),('Minha Assinatura','/vertyx/empresa/plano/','bookmark-check'),('Notificações','/notificacoes/','bell')])]
+        ('CONFIGURAÇÕES',[('Configurações','/configuracoes/','gear'),('WhatsApp (Cloud API)','/configuracoes/whatsapp/','chat-square-text'),('Maquinetas & Cartões','/financeiro/maquinetas/','credit-card'),('Usuários','/contas/usuarios/','person-check'),('Minha Assinatura','/vertyx/empresa/plano/','bookmark-check'),('Notificações','/notificacoes/','bell')])]
     if panel_access:
         groups[0][1].insert(1,('Painel de TV (Operações)','/painel-operacional/','grid'))
     pdv_links=[('Terminal do PDV','/pdv/','cart'),('Gestão de Caixas','/pdv/?gestao=1','bank'),('Histórico de Vendas','/pdv/historico/','document'),('Maquinetas de Cartão','/financeiro/maquinetas/','credit-card')]

@@ -17,6 +17,7 @@ urlpatterns = [
     path('contratos/planejamento/<int:pk>/gerar-os/', views.agenda_os, name='agenda_os'),
     path('financeiro/', views.financeiro, name='financeiro'),
     path('financeiro/lancamentos/<int:pk>/operacao/<str:action>/', views.financeiro_operacao, name='financeiro_operacao'),
+    path('financeiro/lancamentos/<int:pk>/vincular-nfse-externa/', views.vincular_nfse_externa, name='vincular_nfse_externa'),
     path('relatorios/', views.relatorios, name='relatorios'),
     path('relatorios/<slug:key>/', views.relatorio, name='relatorio'),
 ]

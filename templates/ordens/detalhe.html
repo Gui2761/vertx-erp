@@ -94,7 +94,7 @@
   </section>
   {% endif %}
 
-  {% if gestor and ordem.equipamento_vinculo_pendente or gestor and not ordem.equipamento_id %}
+  {% if pode_regularizar_vinculo and ordem.equipamento_vinculo_pendente or pode_regularizar_vinculo and not ordem.equipamento_id %}
   <section class="card card-body border-warning my-3">
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
       <strong class="text-warning-emphasis"><i class="bi bi-link-45deg me-1"></i>Vínculo pendente entre Equipamento e Unidade (UBS/Hospital)</strong>

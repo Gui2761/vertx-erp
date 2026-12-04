@@ -24,6 +24,13 @@
         </label>
         {{ field }}
         {{ field.errors }}
+        {% if field.name == 'unidade' and can_create_unit %}
+        <div class="d-flex flex-wrap align-items-center justify-content-end gap-2 mt-1">
+          <a id="btn-nova-unidade-campo" href="{% url 'clientes:unidade_create' %}?next=/ordens/nova/" class="btn btn-outline-secondary btn-sm py-0 px-2" data-base-url="{% url 'clientes:unidade_create' %}">
+            + Cadastrar nova UBS / unidade
+          </a>
+        </div>
+        {% endif %}
         {% if field.name == 'equipamento' %}
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2">
           <div class="form-check form-switch mb-0">
@@ -31,9 +38,14 @@
             <label class="form-check-label small" for="id_incluir_sem_vinculo">Incluir equipamentos ainda não vinculados à unidade</label>
           </div>
           {% if can_quick_equipment %}
-          <button type="button" id="btn-toggle-equipamento-rapido" class="btn btn-outline-primary btn-sm py-0 px-2">
-            + Cadastrar equipamento rápido
-          </button>
+          <div class="d-flex flex-wrap gap-1">
+            <button type="button" id="btn-toggle-equipamento-rapido" class="btn btn-outline-primary btn-sm py-0 px-2">
+              + Cadastrar equipamento rápido
+            </button>
+            <a id="btn-novo-equipamento-campo" href="{% url 'equipamentos:equipamento_create' %}?next=/ordens/nova/" class="btn btn-outline-secondary btn-sm py-0 px-2" data-base-url="{% url 'equipamentos:equipamento_create' %}">
+              Cadastro completo
+            </a>
+          </div>
           {% endif %}
         </div>
         <div id="os-aviso-vinculo" class="alert alert-info py-2 px-3 small mt-2 mb-0 d-none">

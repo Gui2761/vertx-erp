@@ -21,6 +21,7 @@ def deliver(
     contrato_id=None,
     unidade_id=None,
     priority='NORMAL',
+    update_existing=False,
 ):
     org = current_organization()
     recipients = OrganizationMembership.objects.filter(
@@ -40,6 +41,12 @@ def deliver(
                 chave=key,
                 defaults={'titulo': title[:180], 'mensagem': message, 'link': link, 'ocorrencia_estoque': occurrence},
             )
+        elif update_existing:
+            Notificacao.objects.update_or_create(
+                usuario=member.user,
+                chave=key,
+                defaults={'titulo': title[:180], 'mensagem': message, 'link': link, 'resolvida_em': None},
+            )
         else:
             Notificacao.objects.get_or_create(
                 usuario=member.user,
@@ -57,11 +64,18 @@ def deliver(
         ).exists()
     ):
         recipient_ids.add(assigned.pk)
-        Notificacao.objects.get_or_create(
-            usuario=assigned,
-            chave=key,
-            defaults={'titulo': title[:180], 'mensagem': message, 'link': link},
-        )
+        if update_existing:
+            Notificacao.objects.update_or_create(
+                usuario=assigned,
+                chave=key,
+                defaults={'titulo': title[:180], 'mensagem': message, 'link': link, 'resolvida_em': None},
+            )
+        else:
+            Notificacao.objects.get_or_create(
+                usuario=assigned,
+                chave=key,
+                defaults={'titulo': title[:180], 'mensagem': message, 'link': link},
+            )
     if emit_realtime and org is not None:
         from .realtime import emit_realtime_event
         emit_realtime_event(
@@ -183,13 +197,9 @@ def scan_operational(user):
     today = timezone.localdate()
     manager = allowed(user, 'contratos')
     role = effective_role(user)
-    if role in ['ADMIN', 'GESTOR', 'ESTOQUE', 'TECNICO']:
-        from .stock import need_remaining
-        needs = NecessidadePecaOS.objects.filter(resolvida_em__isnull=True).exclude(ordem__status__in=ENCERRADAS).select_related('ordem__tecnico', 'peca', 'deposito')
-        if role == 'TECNICO':
-            needs = needs.filter(ordem__in=visiveis(user))
-        wanted_needs = {f'peca-necessaria:{need.pk}': ('Peça necessária para atendimento', f'{need.ordem.numero} · {need.peca} · pendente {need_remaining(need)}', '/estoque/necessidades/', need.ordem.tecnico.usuario if need.ordem.tecnico_id else None) for need in needs if need_remaining(need)}
-        sync_notices(user, 'peca-necessaria:', wanted_needs, ['ADMIN', 'GESTOR', 'ESTOQUE'], own_only=role == 'TECNICO')
+    if role in ['ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'ESTOQUE', 'COMPRAS', 'TECNICO']:
+        from .stock import sincronizar_avisos_necessidades_os
+        sincronizar_avisos_necessidades_os(user, own_only=(role == 'TECNICO'))
     wanted = {}
     for order in visiveis(user).filter(prazo__lt=timezone.now()).exclude(status__in=ENCERRADAS):
         wanted[f'ops-os:{order.pk}'] = ('OS atrasada', str(order), f'/ordens/{order.pk}/', order.tecnico.usuario if order.tecnico_id else None)
