@@ -101,6 +101,8 @@ class EquipamentoCreateView(LoginRequiredMixin, PerfilRequeridoMixin, generic.Cr
                 raise PermissionDenied('Técnico sem cliente ou contrato autorizado para cadastrar equipamento.')
             cid = request.POST.get('cliente') if request.method == 'POST' else request.GET.get('cliente')
             uid = request.POST.get('unidade') if request.method == 'POST' else request.GET.get('unidade')
+            if request.method == 'POST' and (not cid or not str(cid).isdigit()):
+                raise PermissionDenied('Selecione um cliente autorizado para o técnico.')
             if cid:
                 if not str(cid).isdigit():
                     raise PermissionDenied('Cliente inválido.')

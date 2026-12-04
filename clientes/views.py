@@ -167,6 +167,8 @@ class UnidadeCreateView(LoginRequiredMixin, PerfilRequeridoMixin, generic.Create
             if not technician_scope(request.user)['client_ids']:
                 raise PermissionDenied('Técnico sem cliente ou contrato autorizado para cadastrar unidade.')
             cid = request.POST.get('cliente') if request.method == 'POST' else request.GET.get('cliente')
+            if request.method == 'POST' and (not cid or not str(cid).isdigit()):
+                raise PermissionDenied('Selecione um cliente autorizado para o técnico.')
             if cid:
                 if not str(cid).isdigit():
                     raise PermissionDenied('Cliente inválido.')
