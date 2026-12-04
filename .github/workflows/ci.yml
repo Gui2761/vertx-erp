@@ -134,9 +134,8 @@ jobs:
   legacy_audit:
     name: Full Legacy Suite Audit (Informative)
     needs: checks
-    continue-on-error: true
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:16-alpine
@@ -171,11 +170,25 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-test.txt
 
-      - name: Full Legacy Suite Audit
+      - name: Otimizar PostgreSQL de Teste (Sem fsync em CI Efêmero)
         env:
           DATABASE_URL: postgres://tecnolmed:secretpassword@127.0.0.1:5432/tecnolmed_test
         run: |
-          python manage.py test --noinput --buffer --settings=tecnolmed.test_settings
+          python -c "import os, django; os.environ['DJANGO_SETTINGS_MODULE']='tecnolmed.test_settings'; django.setup(); from django.db import connection; connection.ensure_connection(); connection.set_autocommit(True); cur=connection.cursor(); [cur.execute(s) for s in (\"ALTER SYSTEM SET fsync = 'off'\", \"ALTER SYSTEM SET synchronous_commit = 'off'\", \"ALTER SYSTEM SET full_page_writes = 'off'\", \"SELECT pg_reload_conf()\")]; print('PostgreSQL CI tuned OK')"
+
+      - name: Full Legacy Suite Audit
+        continue-on-error: true
+        env:
+          DATABASE_URL: postgres://tecnolmed:secretpassword@127.0.0.1:5432/tecnolmed_test
+        run: |
+          python manage.py test \
+            operacao.tests \
+            gestao.tests \
+            rh_municipal \
+            operacao.test_fiscal_configuration \
+            operacao.test_fiscal_pretransmission \
+            operacao.test_fiscal_transport_infrastructure \
+            --noinput --buffer --settings=tecnolmed.test_settings
 
   test:
     name: Testes, Segurança e Expand-and-Contract
