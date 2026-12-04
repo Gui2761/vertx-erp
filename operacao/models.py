@@ -866,3 +866,8 @@ from .realtime_models import (  # noqa: E402,F401
     RealtimeEvent,
     PushSubscription,
 )
+from .whatsapp_models import (  # noqa: E402,F401
+    ConfiguracaoWhatsApp,
+    WhatsAppConversa,
+    WhatsAppMensagem,
+)

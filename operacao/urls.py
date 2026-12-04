@@ -25,6 +25,7 @@ from . import pricing_views
 from . import licita_views
 from . import contract_governance_views
 from . import realtime_views
+from . import whatsapp_views
 app_name = 'operacao'
 urlpatterns = [
     path('integracoes/migracao/',migration_views.home,name='migration_home'),
@@ -164,6 +165,14 @@ urlpatterns = [
     path('configuracoes/', configuration.configuracao, name='configuracao'),
     path('cadastro-inicial/', onboarding.cadastro_inicial, name='cadastro_inicial'),
     path('configuracoes/email/', configuration.configuracao_email, name='configuracao_email'),
+    path('configuracoes/whatsapp/', whatsapp_views.configuracao_whatsapp, name='whatsapp_config'),
+    path('atendimento/whatsapp/', whatsapp_views.whatsapp_inbox, name='whatsapp_inbox'),
+    path('atendimento/whatsapp/iniciar/', whatsapp_views.whatsapp_iniciar_conversa, name='whatsapp_iniciar'),
+    path('atendimento/whatsapp/<int:pk>/responder/', whatsapp_views.whatsapp_responder, name='whatsapp_responder'),
+    path('atendimento/whatsapp/<int:pk>/vincular/', whatsapp_views.whatsapp_vincular, name='whatsapp_vincular'),
+    path('atendimento/whatsapp/<int:pk>/atribuir/', whatsapp_views.whatsapp_atribuir, name='whatsapp_atribuir'),
+    path('atendimento/whatsapp/mensagens/<int:msg_id>/anexo/', whatsapp_views.whatsapp_anexo, name='whatsapp_anexo'),
+    path('api/whatsapp/webhook/', whatsapp_views.whatsapp_webhook, name='whatsapp_webhook'),
     path('configuracoes/backups/', configuration.backup_dashboard, name='backup_dashboard'),
     path('configuracoes/backups/gerar/', configuration.backup_generate, name='backup_generate'),
     path('configuracoes/backups/<str:filename>/baixar/', configuration.backup_download, name='backup_download'),

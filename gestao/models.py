@@ -597,3 +597,80 @@ class EventoFinanceiro(RegistroImutavel):
 
     class Meta:
         ordering = ['criado_em', 'pk']
+
+
+class NotaFiscalServicoExterna(Validado):
+    """Registro de NFS-e emitida fora do VERTYX para compor o DRE sem alterar saldo nem reemitir nota."""
+    cliente = models.ForeignKey('clientes.Cliente', on_delete=models.PROTECT, related_name='nfses_externas')
+    numero = models.CharField('Número da NFS-e', max_length=60)
+    data_emissao = models.DateField('Data de emissão')
+    competencia = models.DateField('Competência do serviço')
+    valor_bruto = models.DecimalField(
+        'Valor bruto',
+        max_digits=14,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal('0.01'))],
+    )
+    municipio = models.CharField('Município', max_length=120, blank=True)
+    observacoes = models.TextField('Observações', blank=True)
+    lancamentos = models.ManyToManyField(
+        Lancamento,
+        through='VinculoLancamentoNFSeExterna',
+        related_name='nfses_externas',
+    )
+    criado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, editable=False)
+    criado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-competencia', '-data_emissao', '-pk']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['organization', 'cliente', 'numero'],
+                name='nfse_ext_cliente_numero_org',
+            ),
+            models.CheckConstraint(
+                check=models.Q(valor_bruto__gt=0),
+                name='nfse_ext_valor_bruto_positivo',
+            ),
+        ]
+
+    def __str__(self):
+        return f'NFS-e ext. {self.numero} ({self.competencia:%m/%Y})'
+
+    def clean(self):
+        super().clean()
+        self.numero = (self.numero or '').strip()
+        if not self.numero:
+            raise ValidationError({'numero': 'Informe o número da NFS-e.'})
+        if self.competencia:
+            self.competencia = self.competencia.replace(day=1)
+        if self.cliente_id and self.organization_id and self.cliente.organization_id != self.organization_id:
+            raise ValidationError({'cliente': 'Cliente pertence a outra organização.'})
+
+
+class VinculoLancamentoNFSeExterna(Validado):
+    """Vínculo idempotente entre título(s)/parcelas em Contas a Receber e a NFS-e externa."""
+    nfse_externa = models.ForeignKey(NotaFiscalServicoExterna, on_delete=models.CASCADE, related_name='vinculos')
+    lancamento = models.ForeignKey(Lancamento, on_delete=models.PROTECT, related_name='vinculos_nfse_externa')
+    criado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, editable=False)
+    criado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['nfse_externa', 'lancamento'],
+                name='vinculo_nfse_ext_lancamento_unico',
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.lancamento_id:
+            if self.lancamento.tipo != 'RECEBER':
+                raise ValidationError('Apenas títulos de Contas a Receber podem receber vínculo de NFS-e externa.')
+            if self.lancamento.status == 'CANCELADO':
+                raise ValidationError('Título cancelado não aceita vínculo de NFS-e externa.')
+            root = self.lancamento.raiz_financeira
+            entry_client_id = self.lancamento.cliente_id or root.cliente_id
+            if self.nfse_externa_id and entry_client_id != self.nfse_externa.cliente_id:
+                raise ValidationError('Cliente do título diverge do cliente da NFS-e externa.')

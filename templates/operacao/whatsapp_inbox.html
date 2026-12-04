@@ -1,0 +1,219 @@
+{% extends 'base.html' %}
+{% block title %}Atendimento · WhatsApp Oficial{% endblock %}
+{% block content %}
+<main class="container-fluid py-3">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+      <h1 class="h3 mb-0">Caixa de Entrada · WhatsApp Cloud API</h1>
+      <div class="small text-secondary">
+        {% if cfg and cfg.ativo %}
+          Número conectado: <strong>{{ cfg.numero_exibicao|default:cfg.phone_number_id }}</strong>
+          · Status: <span class="badge {% if cfg.status_conexao == 'CONECTADO' %}text-bg-success{% else %}text-bg-warning{% endif %}">{{ cfg.get_status_conexao_display }}</span>
+          {% if cfg.link_atendimento %} · <a href="{{ cfg.link_atendimento }}" target="_blank" rel="noopener">{{ cfg.link_atendimento }}</a>{% endif %}
+        {% else %}
+          <span class="text-warning-emphasis">Canal não ativado nesta organização.</span>
+        {% endif %}
+      </div>
+    </div>
+    <div class="d-flex gap-2">
+      {% if request.membership.role == 'ADMIN' %}
+        <a class="btn btn-outline-secondary btn-sm" href="{% url 'operacao:whatsapp_config' %}">Configurações → WhatsApp</a>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="row g-3">
+    <!-- Lista lateral de conversas -->
+    <div class="col-lg-4">
+      <div class="card shadow-sm mb-3">
+        <div class="card-header d-flex justify-content-between align-items-center">
+          <strong>Conversas ({{ conversas|length }})</strong>
+          <details>
+            <summary class="btn btn-sm btn-primary">+ Nova</summary>
+            <form method="post" action="{% url 'operacao:whatsapp_iniciar' %}" class="card card-body mt-2 p-2 position-relative" style="z-index:2">
+              {% csrf_token %}
+              <label class="form-label small mb-1">Cliente cadastrado</label>
+              <select name="cliente_id" class="form-select form-select-sm mb-2">
+                <option value="">Informar número manual...</option>
+                {% for c in clientes %}<option value="{{ c.pk }}">{{ c.nome_razao_social }}{% if c.whatsapp %} ({{ c.whatsapp }}){% endif %}</option>{% endfor %}
+              </select>
+              <input type="text" name="wa_id" class="form-control form-control-sm mb-2" placeholder="WhatsApp DDI+DDD (ex: 5579999999999)">
+              <input type="text" name="contato_nome" class="form-control form-control-sm mb-2" placeholder="Nome do contato (opcional)">
+              <input type="text" name="template_nome" class="form-control form-control-sm mb-2" placeholder="Template aprovado Meta (ex: saudacao_atendimento)" required>
+              <input type="text" name="template_parametros" class="form-control form-control-sm mb-2" placeholder="Parâmetros separados por | (opcional)">
+              <button class="btn btn-sm btn-success w-100">Iniciar com Template Meta</button>
+            </form>
+          </details>
+        </div>
+        <div class="card-body border-bottom py-2">
+          <form method="get" class="row g-1">
+            <div class="col-7">
+              <input type="text" name="q" value="{{ busca }}" class="form-control form-control-sm" placeholder="Buscar contato, telefone ou cliente">
+            </div>
+            <div class="col-5">
+              <select name="status" class="form-select form-select-sm" onchange="this.form.submit()">
+                <option value="">Todos status</option>
+                <option value="ABERTA" {% if status_filter == 'ABERTA' %}selected{% endif %}>Abertas</option>
+                <option value="EM_ATENDIMENTO" {% if status_filter == 'EM_ATENDIMENTO' %}selected{% endif %}>Em atendimento</option>
+                <option value="RESOLVIDA" {% if status_filter == 'RESOLVIDA' %}selected{% endif %}>Resolvidas</option>
+              </select>
+            </div>
+          </form>
+        </div>
+        <div class="list-group list-group-flush" style="max-height: 580px; overflow-y: auto;">
+          {% for conv in conversas %}
+          <a href="?conversa={{ conv.pk }}" class="list-group-item list-group-item-action {% if selected and selected.pk == conv.pk %}active{% endif %}">
+            <div class="d-flex justify-content-between align-items-start gap-2">
+              <strong class="text-truncate">{{ conv.contato_nome|default:conv.contato_telefone }}</strong>
+              {% if conv.nao_lidas %}<span class="badge text-bg-danger rounded-pill">{{ conv.nao_lidas }}</span>{% endif %}
+            </div>
+            <div class="small {% if selected and selected.pk == conv.pk %}text-white-50{% else %}text-secondary{% endif %}">
+              {{ conv.contato_telefone|default:conv.wa_id }} · {{ conv.get_status_display }}
+              {% if conv.atribuido_para %} · {{ conv.atribuido_para.username }}{% endif %}
+            </div>
+            {% if conv.cliente or conv.chamado or conv.ordem %}
+            <div class="small mt-1">
+              {% if conv.cliente %}<span class="badge text-bg-light border text-dark">{{ conv.cliente.nome_razao_social|truncatechars:22 }}</span>{% endif %}
+              {% if conv.chamado %}<span class="badge text-bg-info">CH-{{ conv.chamado.pk }}</span>{% endif %}
+              {% if conv.ordem %}<span class="badge text-bg-warning">{{ conv.ordem.numero }}</span>{% endif %}
+            </div>
+            {% endif %}
+          </a>
+          {% empty %}
+          <div class="p-3 text-muted small text-center">Nenhuma conversa WhatsApp registrada nesta organização.</div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+    <!-- Thread ativa -->
+    <div class="col-lg-8">
+      {% if selected %}
+      <div class="card shadow-sm">
+        <div class="card-header bg-light">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <div>
+              <h2 class="h5 mb-0">{{ selected.contato_nome|default:selected.contato_telefone }}</h2>
+              <span class="small text-secondary">{{ selected.contato_telefone|default:selected.wa_id }} · </span>
+              {% if selected.janela_24h_aberta %}
+                <span class="badge text-bg-success">Janela 24h Meta aberta (resposta livre habilitada)</span>
+              {% else %}
+                <span class="badge text-bg-warning">Janela 24h Meta fechada · use Template aprovado</span>
+              {% endif %}
+            </div>
+            <span class="badge text-bg-primary">{{ selected.get_status_display }}</span>
+          </div>
+
+          <div class="row g-2">
+            <div class="col-md-6">
+              <form method="post" action="{% url 'operacao:whatsapp_atribuir' selected.pk %}" class="d-flex gap-1 align-items-center">
+                {% csrf_token %}
+                <select name="atribuido_para_id" class="form-select form-select-sm">
+                  <option value="">Sem responsável</option>
+                  {% for mem in team_members %}
+                    <option value="{{ mem.user_id }}" {% if selected.atribuido_para_id == mem.user_id %}selected{% endif %}>{{ mem.user.get_full_name|default:mem.user.username }}</option>
+                  {% endfor %}
+                </select>
+                <select name="status" class="form-select form-select-sm">
+                  <option value="ABERTA" {% if selected.status == 'ABERTA' %}selected{% endif %}>Aberta</option>
+                  <option value="EM_ATENDIMENTO" {% if selected.status == 'EM_ATENDIMENTO' %}selected{% endif %}>Em atendimento</option>
+                  <option value="RESOLVIDA" {% if selected.status == 'RESOLVIDA' %}selected{% endif %}>Resolvida</option>
+                </select>
+                <button class="btn btn-sm btn-outline-primary">Salvar</button>
+              </form>
+            </div>
+            <div class="col-md-6">
+              <form method="post" action="{% url 'operacao:whatsapp_vincular' selected.pk %}" class="d-flex gap-1 align-items-center flex-wrap">
+                {% csrf_token %}
+                <select name="cliente_id" class="form-select form-select-sm" style="max-width: 160px;">
+                  <option value="">Cliente...</option>
+                  {% for c in clientes %}
+                    <option value="{{ c.pk }}" {% if selected.cliente_id == c.pk %}selected{% endif %}>{{ c.nome_razao_social }}</option>
+                  {% endfor %}
+                </select>
+                <select name="chamado_id" class="form-select form-select-sm" style="max-width: 135px;">
+                  <option value="">Chamado...</option>
+                  {% for ch in chamados %}
+                    <option value="{{ ch.pk }}" {% if selected.chamado_id == ch.pk %}selected{% endif %}>CH-{{ ch.pk }} · {{ ch.titulo|truncatechars:18 }}</option>
+                  {% endfor %}
+                </select>
+                <select name="ordem_id" class="form-select form-select-sm" style="max-width: 135px;">
+                  <option value="">OS...</option>
+                  {% for o in ordens %}
+                    <option value="{{ o.pk }}" {% if selected.ordem_id == o.pk %}selected{% endif %}>{{ o.numero }}</option>
+                  {% endfor %}
+                </select>
+                <button class="btn btn-sm btn-outline-secondary">Vincular</button>
+              </form>
+            </div>
+          </div>
+        </div>
+
+        <div class="card-body" id="wa-thread-body" style="max-height: 430px; overflow-y: auto; background: #f8fafc;">
+          {% for msg in mensagens %}
+          <div class="d-flex mb-3 {% if msg.direcao == 'SAIDA' %}justify-content-end{% else %}justify-content-start{% endif %}">
+            <div class="p-2 px-3 rounded-3 shadow-sm {% if msg.direcao == 'SAIDA' %}bg-primary text-white{% else %}bg-white border{% endif %}" style="max-width: 78%;">
+              <div class="small {% if msg.direcao == 'SAIDA' %}text-white-50{% else %}text-secondary{% endif %} mb-1">
+                {% if msg.direcao == 'SAIDA' %}{{ msg.enviada_por.username|default:'Equipe' }}{% else %}{{ selected.contato_nome|default:'Cliente' }}{% endif %}
+                · {{ msg.criado_em|date:'d/m/Y H:i' }}
+                {% if msg.tipo != 'TEXTO' %} · <span class="badge text-bg-light text-dark">{{ msg.get_tipo_display }}</span>{% endif %}
+              </div>
+              {% if msg.conteudo %}
+                <div style="white-space: pre-wrap;">{{ msg.conteudo }}</div>
+              {% endif %}
+              {% if msg.anexo_arquivo %}
+                <div class="mt-2">
+                  <a class="btn btn-sm {% if msg.direcao == 'SAIDA' %}btn-light{% else %}btn-outline-primary{% endif %}" href="{% url 'operacao:whatsapp_anexo' msg.pk %}" target="_blank">
+                    📎 {{ msg.anexo_nome|default:'Abrir anexo' }}
+                  </a>
+                </div>
+              {% elif msg.anexo_nome %}
+                <div class="small mt-1">📎 {{ msg.anexo_nome }} (mídia Meta {{ msg.meta_media_id }})</div>
+              {% endif %}
+              {% if msg.direcao == 'SAIDA' %}
+                <div class="small mt-1 {% if msg.status_entrega == 'FALHA' %}bg-danger text-white rounded px-2 py-1{% else %}text-white-50{% endif %}">
+                  Status: {{ msg.get_status_entrega_display }}
+                  {% if msg.erro_mensagem %} — <strong>Erro {{ msg.erro_codigo }}:</strong> {{ msg.erro_mensagem }}{% endif %}
+                </div>
+              {% endif %}
+            </div>
+          </div>
+          {% empty %}
+          <p class="text-muted text-center small mb-0">Sem mensagens nesta conversa.</p>
+          {% endfor %}
+        </div>
+
+        <div class="card-footer bg-white">
+          <form method="post" enctype="multipart/form-data" action="{% url 'operacao:whatsapp_responder' selected.pk %}" class="row g-2">
+            {% csrf_token %}
+            <div class="col-12">
+              <textarea name="conteudo" class="form-control" rows="2" placeholder="{% if selected.janela_24h_aberta %}Digite sua resposta...{% else %}Janela 24h encerrada — preencha um Template Meta abaixo para reabrir{% endif %}"></textarea>
+            </div>
+            <div class="col-md-5">
+              <input type="file" name="anexo" class="form-control form-control-sm">
+            </div>
+            <div class="col-md-7">
+              <details>
+                <summary class="small text-secondary" style="cursor:pointer;">Ou enviar Template aprovado Meta (fora da janela 24h)</summary>
+                <div class="row g-1 mt-1">
+                  <div class="col-5"><input type="text" name="template_nome" class="form-control form-control-sm" placeholder="Nome do template"></div>
+                  <div class="col-2"><input type="text" name="template_idioma" value="pt_BR" class="form-control form-control-sm"></div>
+                  <div class="col-5"><input type="text" name="template_parametros" class="form-control form-control-sm" placeholder="Vars sep. por |"></div>
+                </div>
+              </details>
+            </div>
+            <div class="col-12 d-flex justify-content-end">
+              <button type="submit" class="btn btn-primary btn-sm px-4">Enviar mensagem</button>
+            </div>
+          </form>
+        </div>
+      </div>
+      {% else %}
+      <div class="card card-body text-center text-muted py-5">
+        <p class="mb-1">Selecione uma conversa à esquerda ou inicie um novo atendimento pelo botão <strong>+ Nova</strong>.</p>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</main>
+{% endblock %}

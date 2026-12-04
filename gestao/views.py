@@ -172,7 +172,11 @@ def editar(request, resource, pk=None):
             return redirect('gestao:' + resource + '_detalhe', pk=obj.pk)
     elif request.method == 'POST':
         status = 400
-    return render(request, 'gestao/form.html', {'titulo': ('Editar ' if pk else 'Cadastrar ') + title, 'form': form, 'back_url': reverse('gestao:' + resource + '_lista')}, status=status)
+    extra_form_ctx = {}
+    if resource == 'lancamento' and pk and obj.tipo == 'RECEBER' and obj.status != 'CANCELADO':
+        extra_form_ctx['vincular_nfse_url'] = reverse('gestao:vincular_nfse_externa', args=[obj.pk])
+        extra_form_ctx['nfses_externas'] = list(obj.nfses_externas.all())
+    return render(request, 'gestao/form.html', {'titulo': ('Editar ' if pk else 'Cadastrar ') + title, 'form': form, 'back_url': reverse('gestao:' + resource + '_lista'), **extra_form_ctx}, status=status)
 
 
 @login_required
@@ -193,7 +197,24 @@ def detalhe(request, resource, pk):
         from .financial_origin import origin_query
         ctx.update(unidades=obj.unidades.all(), equipamentos=obj.equipamentos.all(), agendas=obj.agenda.select_related('equipamento', 'tecnico', 'ordem')[:30], cobrancas=m.Lancamento.objects.filter(origin_query(contrato=obj))[:30])
     if resource == 'lancamento':
-        ctx.update(eventos=obj.eventos.select_related('usuario'), pagamentos=obj.pagamentos.select_related('conta','usuario'), operacao_form=forms.OperacaoFinanceiraForm(), origem=obj.origem_financeira)
+        comp_padrao = obj.competencia or obj.data_emissao
+        cli = obj.cliente or (obj.origem_raiz.cliente if obj.origem_raiz_id else None)
+        mun_padrao = f'{cli.cidade}/{cli.uf}'.strip('/') if cli and (cli.cidade or cli.uf) else ''
+        ctx.update(
+            eventos=obj.eventos.select_related('usuario'),
+            pagamentos=obj.pagamentos.select_related('conta', 'usuario'),
+            operacao_form=forms.OperacaoFinanceiraForm(),
+            origem=obj.origem_financeira,
+            nfses_externas=list(obj.nfses_externas.all()),
+            nfse_externa_form=forms.VinculoNFSeExternaForm(
+                initial={
+                    'data_emissao': obj.data_emissao,
+                    'competencia': comp_padrao.strftime('%m/%Y') if comp_padrao else '',
+                    'valor_bruto': obj.valor_bruto_fiscal or obj.valor,
+                    'municipio': mun_padrao,
+                }
+            ),
+        )
     if resource == 'peca':
         from operacao import models as op, stock
         from operacao.stock import metrics
@@ -361,6 +382,57 @@ def agenda_os(request, pk):
     return render(request, 'gestao/form.html', {'titulo': 'Gerar OS preventiva', 'form': form, 'back_url': reverse('gestao:planejamento')}, status=400)
 
 
+@login_required
+@require_http_methods(['GET', 'POST'])
+def vincular_nfse_externa(request, pk):
+    require(request.user, 'financeiro_escrever')
+    entry = get_object_or_404(m.Lancamento.objects.select_related('cliente', 'origem_raiz__cliente'), pk=pk)
+    if entry.tipo != 'RECEBER' or entry.status == 'CANCELADO':
+        return HttpResponse('Apenas títulos ativos de Contas a Receber permitem vínculo de NFS-e externa.', status=400)
+    cli = entry.cliente or (entry.origem_raiz.cliente if entry.origem_raiz_id else None)
+    comp_padrao = entry.competencia or entry.data_emissao
+    mun_padrao = f'{cli.cidade}/{cli.uf}'.strip('/') if cli and (cli.cidade or cli.uf) else ''
+    form = forms.VinculoNFSeExternaForm(
+        request.POST if request.method == 'POST' else None,
+        initial={
+            'data_emissao': entry.data_emissao,
+            'competencia': comp_padrao.strftime('%m/%Y') if comp_padrao else '',
+            'valor_bruto': entry.valor_bruto_fiscal or entry.valor,
+            'municipio': mun_padrao,
+        },
+    )
+    status = 200
+    if request.method == 'POST' and form.is_valid():
+        try:
+            nfse = services.vincular_nfse_externa(request.user, entry.pk, form.cleaned_data)
+        except ValidationError as exc:
+            form.add_error(None, '; '.join(exc.messages))
+            status = 400
+        else:
+            messages.success(
+                request,
+                f'NFS-e externa nº {nfse.numero} ({nfse.competencia:%m/%Y}) vinculada ao título sem alterar o saldo a receber.',
+            )
+            from django.utils.http import url_has_allowed_host_and_scheme
+            next_url = (request.POST.get('next') or request.GET.get('next') or '').strip()
+            if next_url and next_url.startswith('/') and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+                return redirect(next_url)
+            return redirect('gestao:lancamento_detalhe', pk=entry.pk)
+    elif request.method == 'POST':
+        status = 400
+    return render(
+        request,
+        'gestao/form.html',
+        {
+            'titulo': f'Vincular NFS-e externa · {entry.descricao}',
+            'form': form,
+            'back_url': reverse('gestao:lancamento_detalhe', args=[entry.pk]),
+            'nfses_externas': list(entry.nfses_externas.all()),
+        },
+        status=status,
+    )
+
+
 @perfis_requeridos(*ROLES['financeiro'])
 def financeiro(request):
     form = forms.FinanceiroFiltrosForm(request.GET)
@@ -485,4 +557,9 @@ def relatorio(request, key):
     query = request.GET.copy()
     query.pop('page', None)
     query.pop('export', None)
-    return render(request, 'gestao/relatorio.html', {'form': form, 'titulo': title, 'headers': headers, 'rows': page, 'page_obj': page, 'total': len(rows), 'query': query.urlencode()})
+    extra_context = {}
+    if key == 'compras_pendentes':
+        from operacao.stock import listar_pendencias_compra_os
+        extra_context['os_shortages'] = listar_pendencias_compra_os()
+        extra_context['is_compras_pendentes'] = True
+    return render(request, 'gestao/relatorio.html', {'form': form, 'titulo': title, 'headers': headers, 'rows': page, 'page_obj': page, 'total': len(rows), 'query': query.urlencode(), **extra_context})

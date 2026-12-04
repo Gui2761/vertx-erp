@@ -42,7 +42,12 @@ def report_allowed(user, key):
     if capability == 'operacional':
         return allowed(user, 'planejamento')
     if capability == 'estoque':
-        return allowed(user, 'estoque') and (key == 'pecas_utilizadas' or allowed(user, 'estoque_escrever'))
+        if key == 'compras_pendentes' and allowed(user, 'compras'):
+            return True
+        return allowed(user, 'estoque') and (
+            key == 'pecas_utilizadas'
+            or allowed(user, 'estoque_escrever')
+        )
     return allowed(user, capability)
 
 

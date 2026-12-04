@@ -324,20 +324,97 @@ def indicators(user,start,end,branch=None,center=None):
     orders=OrdemServico.objects.filter(abertura__date__range=(start,end))
     if branch or center: orders=orders.none()  # Legacy OS lack own-company allocation; never infer from customer unit.
 
-    # 3º Pilar: Serviços & Manutenção Hospitalar
-    orders_faturadas = OrdemServico.objects.filter(
-        Q(conclusao__date__range=(start, end)) | Q(conclusao__isnull=True, abertura__date__range=(start, end))
-    ).filter(status__in=['FINALIZADA', 'APROVADA', 'FATURADA'])
+    # 3º Pilar: Serviços & Manutenção Hospitalar (OS faturadas + NFS-e externas vinculadas por competência, sem duplicidade)
+    orders_faturadas = list(
+        OrdemServico.objects.filter(
+            Q(conclusao__date__range=(start, end)) | Q(conclusao__isnull=True, abertura__date__range=(start, end))
+        ).filter(status__in=['FINALIZADA', 'APROVADA', 'FATURADA'])
+    )
     if branch or center:
-        orders_faturadas = orders_faturadas.none()
+        orders_faturadas = []
 
     servicos_gross = sum((order.valor_cobranca for order in orders_faturadas), Decimal('0'))
     servicos_cost = sum((order.custo_pecas for order in orders_faturadas), Decimal('0'))
-    servicos_count = orders_faturadas.count()
+    servicos_count = len(orders_faturadas)
+    represented_os_ids = {order.pk for order in orders_faturadas if order.valor_cobranca > Decimal('0')}
 
-    if servicos_gross == Decimal('0'):
-        lanc_servicos = g.Lancamento.objects.filter(tipo='RECEBER', status__in=['LIQUIDADO', 'PENDENTE'], data_emissao__range=(start, end), ordem__isnull=False)
-        servicos_gross = sum((l.valor for l in lanc_servicos), Decimal('0'))
+    represented_fiscal_keys = set()
+    represented_root_ids = set()
+    if not branch and not center:
+        auth_nfses = (
+            m.DocumentoFiscal.objects.filter(tipo='NFSE', status='AUTORIZADA')
+            .filter(
+                Q(detalhesnfse__competencia__range=(start, end))
+                | Q(detalhesnfse__isnull=True, autorizado_em__date__range=(start, end))
+            )
+            .select_related('lancamento', 'lancamento__origem_raiz')
+        )
+        for doc in auth_nfses:
+            if doc.numero:
+                represented_fiscal_keys.add((doc.cliente_id, doc.numero.strip()))
+            if doc.lancamento_id:
+                represented_root_ids.add(doc.lancamento.raiz_financeira.pk)
+                if doc.lancamento.raiz_financeira.ordem_id:
+                    represented_os_ids.add(doc.lancamento.raiz_financeira.ordem_id)
+
+    nfse_externas_qtd = 0
+    nfse_externas_total = Decimal('0')
+    counted_ext_keys = set()
+    if not branch:
+        ext_qs = (
+            g.NotaFiscalServicoExterna.objects.filter(competencia__range=(start, end))
+            .prefetch_related('vinculos__lancamento__origem_raiz')
+            .order_by('pk')
+        )
+        if center:
+            ext_qs = ext_qs.filter(
+                Q(vinculos__lancamento__centro_custo=center)
+                | Q(vinculos__lancamento__origem_raiz__centro_custo=center)
+            ).distinct()
+        for ext in ext_qs:
+            links = [
+                v.lancamento
+                for v in ext.vinculos.all()
+                if v.lancamento.tipo == 'RECEBER' and v.lancamento.status != 'CANCELADO'
+            ]
+            if not links:
+                continue
+            ext_key = (ext.cliente_id, ext.numero.strip())
+            if ext_key in represented_fiscal_keys or ext_key in counted_ext_keys:
+                continue
+            roots = {lnk.raiz_financeira for lnk in links}
+            if any(
+                (root.ordem_id and root.ordem_id in represented_os_ids)
+                or (root.pk in represented_root_ids)
+                for root in roots
+            ):
+                continue
+            counted_ext_keys.add(ext_key)
+            for root in roots:
+                represented_root_ids.add(root.pk)
+            servicos_gross += ext.valor_bruto
+            nfse_externas_total += ext.valor_bruto
+            nfse_externas_qtd += 1
+            servicos_count += 1
+
+    if not branch and not center:
+        lanc_servicos = (
+            g.Lancamento.objects.filter(
+                tipo='RECEBER',
+                status__in=['LIQUIDADO', 'PENDENTE', 'VENCIDO'],
+                ordem__isnull=False,
+                origem_raiz__isnull=True,
+            )
+            .filter(Q(competencia__range=(start, end)) | Q(competencia__isnull=True, data_emissao__range=(start, end)))
+            .order_by('pk')
+        )
+        for lanc in lanc_servicos:
+            if lanc.ordem_id in represented_os_ids or lanc.pk in represented_root_ids:
+                continue
+            represented_os_ids.add(lanc.ordem_id)
+            represented_root_ids.add(lanc.pk)
+            servicos_gross += lanc.valor
+            servicos_count += 1
 
     # Apuração de Maquinetas & Taxas de Cartão
     from platform_core.context import current_organization
@@ -403,6 +480,8 @@ def indicators(user,start,end,branch=None,center=None):
             'custo': servicos_cost,
             'margem': servicos_gross - servicos_cost,
             'qtd': servicos_count,
+            'nfse_externas_qtd': nfse_externas_qtd,
+            'nfse_externas_total': nfse_externas_total,
             'ticket': (servicos_gross / servicos_count).quantize(Decimal('.01')) if servicos_count else Decimal('0'),
             'percent': servicos_pct,
         },

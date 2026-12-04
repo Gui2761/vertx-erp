@@ -7,7 +7,7 @@ from decimal import Decimal
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.base import ContentFile
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.utils import timezone
 from platform_core.access import effective_role, has_erp_access
 from platform_core.context import current_organization
@@ -1060,6 +1060,21 @@ def historico_cronologico_os(ordem, *, incluir_auditoria_legado=True):
     return timeline
 
 
+def pendencia_pecas_q():
+    """Predicado canônico de OS com pendência real de peças em aberto (sem falsos positivos de LEFT JOIN)."""
+    from .models import NecessidadePecaOS
+    open_need = Exists(
+        NecessidadePecaOS.objects.filter(ordem_id=OuterRef('pk'), resolvida_em__isnull=True)
+    )
+    any_need = Exists(NecessidadePecaOS.objects.filter(ordem_id=OuterRef('pk')))
+    return open_need | (Q(status=Status.AG_PECA) & ~any_need)
+
+
+def filtrar_os_aguardando_pecas(queryset):
+    """Retorna somente OS em aberto cuja pendência de peças esteja efetivamente ativa."""
+    return queryset.exclude(status__in=STATUS_ENCERRADOS_OS).filter(pendencia_pecas_q())
+
+
 def indicadores_custodia_os(queryset):
     """Regra 12: indicadores consolidados de equipamentos retirados, aguardando peças, em manutenção e aguardando devolução."""
     active_qs = queryset.exclude(status=Status.CANCELADA)
@@ -1067,11 +1082,6 @@ def indicadores_custodia_os(queryset):
         equipamentos_retirados=Count(
             'pk',
             filter=Q(equipamento_retirado=True, equipamento_devolvido=False) | Q(status=Status.EQ_RETIRADO),
-            distinct=True,
-        ),
-        aguardando_pecas=Count(
-            'pk',
-            filter=Q(status=Status.AG_PECA) | (~Q(status__in=STATUS_ENCERRADOS_OS) & Q(necessidades_pecas__resolvida_em__isnull=True)),
             distinct=True,
         ),
         em_manutencao=Count(
@@ -1092,4 +1102,6 @@ def indicadores_custodia_os(queryset):
         sem_reparo=Count('pk', filter=Q(status=Status.SEM_REPARO), distinct=True),
         aguardando_autorizacao=Count('pk', filter=Q(status=Status.AG_APROVACAO), distinct=True),
     )
-    return {k: (v or 0) for k, v in agg.items()}
+    res = {k: (v or 0) for k, v in agg.items()}
+    res['aguardando_pecas'] = filtrar_os_aguardando_pecas(queryset).values('pk').distinct().count()
+    return res

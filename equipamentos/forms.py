@@ -46,6 +46,9 @@ class EquipamentoForm(TenantModelForm):
             cliente_id = self.data.get("cliente")
         elif self.instance and self.instance.pk:
             cliente_id = self.instance.cliente_id
+        elif self.initial.get("cliente"):
+            raw_initial = self.initial.get("cliente")
+            cliente_id = getattr(raw_initial, "pk", raw_initial)
         if cliente_id and str(cliente_id).isdigit():
             self.fields["unidade"].queryset = Unidade.objects.filter(cliente_id=cliente_id)
         else:

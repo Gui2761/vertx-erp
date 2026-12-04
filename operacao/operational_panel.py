@@ -27,7 +27,7 @@ def payload(user):
     active=[event for event in events if event['status_code'] not in ENCERRADAS]
     current=[event for event in active if event['status_code'] in ('EXECUCAO','EM_BANCADA')]
     done=sorted([event for event in events if event['conclusao'] and timezone.localdate(timezone.datetime.fromisoformat(event['conclusao']))==today and event['status_code'] in ['FINALIZADA','APROVADA','FATURADA']],key=lambda event:event['conclusao'],reverse=True)
-    queue=sorted([event for event in active if event['status_code'] not in ('EXECUCAO','EM_BANCADA') and (event['unplanned'] or event['late'] or event['prioridade_code']=='URGENTE' or event['status_code'] in ['AUTORIZADA','AG_PECA','AG_CLIENTE','AG_APROVACAO','DESLOCAMENTO','EQ_RETIRADO','AG_DEVOLUCAO','ATIVIDADE_CONCLUIDA','EQ_DEVOLVIDO','SEM_REPARO'] or event['date']==today)],key=lambda event:(event['prioridade_code']!='URGENTE',not event['late'],event['numero']))
+    queue=sorted([event for event in active if event['status_code'] not in ('EXECUCAO','EM_BANCADA') and (event['unplanned'] or event['late'] or event['prioridade_code']=='URGENTE' or event.get('aguardando_peca') or event['status_code'] in ['AUTORIZADA','AG_PECA','AG_CLIENTE','AG_APROVACAO','DESLOCAMENTO','EQ_RETIRADO','AG_DEVOLUCAO','ATIVIDADE_CONCLUIDA','EQ_DEVOLVIDO','SEM_REPARO'] or event['date']==today)],key=lambda event:(event['prioridade_code']!='URGENTE',not event['late'],event['numero']))
     technicians=list(technicians_query)
     team=[]
     for tech in technicians:
@@ -41,7 +41,7 @@ def payload(user):
     blocks=config.painel_blocos if config else blocos_painel_padrao()
     timeline=ps.timeline_rows(technicians,events,today)
     timeline=[{'tecnico':row['tecnico'],'total':row['total'],'horas':row['horas'],'sem_duracao':row['sem_duracao'],'bars':[dict(safe(event),left=event['left'],width=event['width']) for event in row['bars']]} for row in timeline]
-    alerts={'urgentes':sum(event['prioridade_code']=='URGENTE' for event in active),'atrasadas':sum(event['late'] for event in active),'conflitos':sum(bool(event['conflicts']) for event in active),'pecas':sum(event['status_code']=='AG_PECA' for event in active)}
+    alerts={'urgentes':sum(event['prioridade_code']=='URGENTE' for event in active),'atrasadas':sum(event['late'] for event in active),'conflitos':sum(bool(event['conflicts']) for event in active),'pecas':sum(bool(event.get('aguardando_peca') or event['status_code']=='AG_PECA') for event in active)}
     return {'organization':str(ps.current_organization().display_name),'date':today,'generated_at':now.isoformat(),
         'config':{'interval':config.painel_intervalo if config else 30,'theme':config.painel_tema if config else 'ESCURO','blocks':blocks},
         'indicadores':{'OS hoje':sum(event['date']==today and event['kind']=='OS' for event in events),'Em atendimento':len(current),'Aguardando':sum(event['status_code'] in ['ABERTA','AUTORIZADA','AGENDADA','AG_CLIENTE','AG_DEVOLUCAO','ATIVIDADE_CONCLUIDA'] for event in active),'Atrasadas':alerts['atrasadas'],'Concluídas hoje':len(done),'Aguardando peças':alerts['pecas'], 'Aguardando autorização':sum(event['status_code']=='AG_APROVACAO' for event in active)},

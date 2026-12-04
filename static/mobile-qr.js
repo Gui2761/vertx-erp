@@ -1,6 +1,7 @@
 'use strict';
 (() => {
   const statusEl = document.getElementById('qr-status');
+  const registerBtn = document.getElementById('qr-register-btn');
   const btnStart = document.getElementById('qr-camera');
   const btnStop = document.getElementById('qr-stop');
   const placeholder = document.getElementById('camera-placeholder');
@@ -44,7 +45,11 @@
       // not a valid URL
     }
 
-    setStatus('QR Code não reconhecido como equipamento Vertyx. Verifique se a etiqueta é deste sistema.', true);
+    if (registerBtn) {
+      registerBtn.href = '/equipamentos/novo/?codigo_interno=' + encodeURIComponent(code.slice(0, 50));
+      registerBtn.textContent = '+ Cadastrar equipamento "' + code.slice(0, 24) + '"';
+    }
+    setStatus('QR Code não vinculado a um equipamento existente. Você pode cadastrá-lo agora pelo botão abaixo.', true);
   };
 
   const stopScanning = () => {

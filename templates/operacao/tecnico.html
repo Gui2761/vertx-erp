@@ -116,9 +116,13 @@
 
 <!-- Barra de Acesso Rápido -->
 <nav class="d-flex gap-2 overflow-auto pb-2 mb-3 text-nowrap" aria-label="Minha operação">
-  <a href="{% url 'ordens:lista' %}" class="btn btn-outline-secondary btn-sm">📋 Todas as OS</a>
+  <a href="{% url 'ordens:criar' %}" class="btn btn-primary btn-sm">+ Nova OS em campo</a>
+  <a href="{% url 'equipamentos:equipamento_create' %}" class="btn btn-outline-primary btn-sm">+ Novo Equipamento</a>
+  <a href="{% url 'operacao:mobile_qr' %}" class="btn btn-outline-primary btn-sm">📷 Ler QR / Código</a>
+  <a href="{% url 'ordens:lista' %}" class="btn btn-outline-secondary btn-sm">📋 Minhas OS</a>
+  <a href="{% url 'clientes:cliente_list' %}" class="btn btn-outline-secondary btn-sm">🏥 Clientes e UBS</a>
+  <a href="{% url 'equipamentos:equipamento_list' %}" class="btn btn-outline-secondary btn-sm">🩺 Equipamentos</a>
   <a href="{% url 'operacao:chamado_lista' %}" class="btn btn-outline-secondary btn-sm">🔔 Meus Chamados ({{ calls_count }})</a>
-  <a href="{% url 'operacao:mobile_qr' %}" class="btn btn-outline-secondary btn-sm">📷 Ler QR / Código</a>
   <a href="{% url 'operacao:calendario' %}" class="btn btn-outline-secondary btn-sm">📅 Minha Agenda</a>
   <a href="{% url 'operacao:ponto_home' %}" class="btn btn-outline-secondary btn-sm">⏱️ Registro de Ponto</a>
 </nav>

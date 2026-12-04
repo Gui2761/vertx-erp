@@ -169,4 +169,81 @@
   filterContracts();
   filterUnits();
   filterEquipment();
+
+  const DRAFT_KEY = 'vertyx_os_draft_v1';
+  const DRAFT_FIELDS = ['cliente', 'contrato', 'unidade', 'equipamento', 'tipo_atendimento', 'prioridade', 'tecnico', 'agendada_para', 'agendada_ate', 'prazo', 'defeito', 'observacoes'];
+  const novaUnidadeBtn = document.querySelector('#btn-nova-unidade-campo');
+  const novoEqBtn = document.querySelector('#btn-novo-equipamento-campo');
+
+  function saveOsDraft() {
+    const draft = {};
+    for (const name of DRAFT_FIELDS) {
+      const el = form.querySelector(`[name="${name}"]`);
+      if (el) draft[name] = el.value;
+    }
+    if (incluirSemVinculo) draft._incluir_sem_vinculo = incluirSemVinculo.checked;
+    try {
+      sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    } catch (e) {}
+  }
+
+  function restoreOsDraftIfReturning() {
+    const qs = new URLSearchParams(window.location.search);
+    const createdUnit = qs.get('created_unidade');
+    const createdEq = qs.get('created_equipamento');
+    if (!createdUnit && !createdEq) return;
+    try {
+      const raw = sessionStorage.getItem(DRAFT_KEY);
+      if (!raw) return;
+      const draft = JSON.parse(raw);
+      if (draft.cliente && clienteSel && !qs.get('cliente')) clienteSel.value = draft.cliente;
+      filterContracts();
+      if (draft.contrato && contratoSel) contratoSel.value = draft.contrato;
+      filterUnits();
+      if (createdUnit && unidadeSel) {
+        unidadeSel.value = createdUnit;
+      } else if (draft.unidade && unidadeSel) {
+        unidadeSel.value = draft.unidade;
+      }
+      if (createdEq) {
+        const createdObj = dataset.equipamentos.find((e) => String(e.id) === String(createdEq));
+        if (createdObj && !createdObj.unidade_id && incluirSemVinculo) incluirSemVinculo.checked = true;
+      } else if (draft._incluir_sem_vinculo && incluirSemVinculo) {
+        incluirSemVinculo.checked = true;
+      }
+      filterEquipment();
+      if (createdEq && equipamentoSel) {
+        equipamentoSel.value = createdEq;
+      } else if (draft.equipamento && equipamentoSel) {
+        equipamentoSel.value = draft.equipamento;
+      }
+      filterEquipment();
+      for (const name of DRAFT_FIELDS) {
+        if (['cliente', 'contrato', 'unidade', 'equipamento'].includes(name)) continue;
+        const el = form.querySelector(`[name="${name}"]`);
+        if (el && draft[name] !== undefined && !el.value) el.value = draft[name];
+      }
+    } catch (e) {}
+  }
+
+  function prepareExternalCreateLink(linkEl, isEquipment) {
+    if (!linkEl) return;
+    linkEl.addEventListener('click', () => {
+      saveOsDraft();
+      const base = linkEl.dataset.baseUrl || linkEl.getAttribute('href').split('?')[0];
+      const nextTarget = '/ordens/nova/';
+      const params = new URLSearchParams({ next: nextTarget });
+      if (clienteSel && clienteSel.value) params.set('cliente', clienteSel.value);
+      if (contratoSel && contratoSel.value && !isEquipment) params.set('contrato', contratoSel.value);
+      if (isEquipment && unidadeSel && unidadeSel.value) params.set('unidade', unidadeSel.value);
+      linkEl.href = `${base}?${params.toString()}`;
+    });
+  }
+
+  prepareExternalCreateLink(novaUnidadeBtn, false);
+  prepareExternalCreateLink(novoEqBtn, true);
+  restoreOsDraftIfReturning();
+  form.addEventListener('submit', () => {
+    try { sessionStorage.removeItem(DRAFT_KEY); } catch (e) {}
+  });
 })();

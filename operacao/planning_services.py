@@ -36,8 +36,23 @@ def television_rows(user):
     return _orders(), Tecnico.objects.filter(ativo=True).order_by('nome','pk')
 
 def _orders():
-    from django.db.models import Prefetch
-    return OrdemServico.objects.select_related('cliente','unidade__cliente','equipamento','tecnico','contrato','agenda_contrato__contrato','preventivaprogramada__plano__contrato').prefetch_related(Prefetch('auxiliares', queryset=Tecnico.objects.filter(ativo=True)))
+    from django.db.models import Exists, OuterRef, Prefetch
+    from .models import NecessidadePecaOS
+    return (
+        OrdemServico.objects.select_related(
+            'cliente', 'unidade__cliente', 'equipamento', 'tecnico',
+            'contrato', 'agenda_contrato__contrato', 'preventivaprogramada__plano__contrato',
+        )
+        .annotate(
+            _has_open_part_need=Exists(
+                NecessidadePecaOS.objects.filter(ordem_id=OuterRef('pk'), resolvida_em__isnull=True)
+            ),
+            _has_any_part_need=Exists(
+                NecessidadePecaOS.objects.filter(ordem_id=OuterRef('pk'))
+            ),
+        )
+        .prefetch_related(Prefetch('auxiliares', queryset=Tecnico.objects.filter(ativo=True)))
+    )
 
 def orders_for(user, television=False):
     if television:
@@ -128,6 +143,12 @@ def order_event(row, conflict=None):
     scheduled = row.agendada_para
     reference = row.conclusao if row.status in ['FINALIZADA','APROVADA','FATURADA'] and row.conclusao else scheduled or row.inicio
     day = timezone.localdate(reference) if reference else None
+    has_open = getattr(row, '_has_open_part_need', None)
+    has_any = getattr(row, '_has_any_part_need', None)
+    if has_open is None or has_any is None:
+        has_open = row.necessidades_pecas.filter(resolvida_em__isnull=True).exists()
+        has_any = has_open or row.necessidades_pecas.exists()
+    aguardando_peca = row.status not in ENCERRADAS and bool(has_open or (row.status == 'AG_PECA' and not has_any))
     return {'id': row.pk, 'kind': 'OS', 'numero': row.numero, 'title': f'{row.numero} · {row.cliente}',
             'cliente': str(row.cliente), 'cliente_id': row.cliente_id, 'unidade': str(row.unidade or 'Sem unidade'), 'unidade_id': row.unidade_id,
             'equipamento': row.equipamento.nome if row.equipamento_id else 'Atendimento sem equipamento', 'equipamento_id': row.equipamento_id,
@@ -135,7 +156,7 @@ def order_event(row, conflict=None):
             'tecnico_ids': ([row.tecnico_id] if row.tecnico_id else []) + [tech.pk for tech in row.auxiliares.all()],
             'tipo': row.get_tipo_atendimento_display(), 'tipo_code': row.tipo_atendimento,
             'prioridade': row.get_prioridade_display(), 'prioridade_code': row.prioridade,
-            'status': row.get_status_display(), 'status_code': row.status, 'source': source,
+            'status': row.get_status_display(), 'status_code': row.status, 'aguardando_peca': aguardando_peca, 'source': source,
             'contrato': contract.numero if contract else '', 'contrato_id': contract.pk if contract else None,
             'date': day, 'time': timezone.localtime(reference).strftime('%H:%M') if reference else '',
             'time_origin':'Conclusão' if reference and reference==row.conclusao else 'Agendamento' if scheduled else 'Início' if row.inicio else '',

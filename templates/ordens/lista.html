@@ -4,7 +4,7 @@
 <main class="os-page">
   <div class="os-actions mb-3">
     <h1>{% if gestor %}Ordens de Serviço{% else %}Minhas OS{% endif %}</h1>
-    {% if gestor %}<a class="btn btn-primary" href="{% url 'ordens:criar' %}">Nova OS</a>{% endif %}
+    {% if gestor or can_create_os %}<a class="btn btn-primary" href="{% url 'ordens:criar' %}">Nova OS</a>{% endif %}
   </div>
 
   <div data-vx-live-region="ordens-lista">
@@ -16,7 +16,7 @@
         </a>
       </div>
       <div class="col-6 col-md-3">
-        <a href="?custodia=pecas" class="card card-body py-2 px-3 text-decoration-none border-danger h-100">
+        <a href="?custodia=pecas" class="card card-body py-2 px-3 text-decoration-none border-danger h-100 {% if request.GET.custodia == 'pecas' %}bg-danger-subtle fw-semibold{% endif %}">
           <div class="small text-secondary">Aguardando peças</div>
           <strong class="fs-4 text-danger">{{ custodia.aguardando_pecas|default:0 }}</strong>
         </a>

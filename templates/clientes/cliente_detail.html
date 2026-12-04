@@ -38,7 +38,7 @@
     <div class="card shadow-sm mb-3">
       <div class="card-header d-flex justify-content-between align-items-center">
         Unidades
-        {% if user.is_administrador or user.is_gestor %}<a href="{% url 'clientes:unidade_create' %}?cliente={{ cliente.pk }}" class="btn btn-sm btn-outline-primary">+ Unidade</a>{% endif %}
+        {% if user.is_administrador or user.is_gestor or can_create_unidade %}<a href="{% url 'clientes:unidade_create' %}?cliente={{ cliente.pk }}" class="btn btn-sm btn-outline-primary">+ Unidade</a>{% endif %}
       </div>
       <ul class="list-group list-group-flush">
         {% for unidade in unidades %}
@@ -55,7 +55,7 @@
     <div class="card shadow-sm">
       <div class="card-header d-flex justify-content-between align-items-center">
         Equipamentos
-        {% if user.is_administrador or user.is_gestor %}<a href="{% url 'equipamentos:equipamento_create' %}" class="btn btn-sm btn-outline-primary">+ Equipamento</a>{% endif %}
+        {% if user.is_administrador or user.is_gestor or can_create_equipamento %}<a href="{% url 'equipamentos:equipamento_create' %}?cliente={{ cliente.pk }}" class="btn btn-sm btn-outline-primary">+ Equipamento</a>{% endif %}
       </div>
       <ul class="list-group list-group-flush">
         {% for equipamento in equipamentos %}

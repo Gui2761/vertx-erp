@@ -140,6 +140,58 @@ class LancamentoForm(Estilizado):
         fields = ['tipo', 'descricao', 'cliente', 'fornecedor', 'categoria', 'centro_custo', 'forma_pagamento', 'valor', 'data_emissao', 'vencimento', 'observacoes']
 
 
+class VinculoNFSeExternaForm(forms.Form):
+    numero = forms.CharField(
+        label='Número da NFS-e',
+        max_length=60,
+        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Ex: 2026000145'}),
+    )
+    data_emissao = forms.DateField(
+        label='Data de emissão',
+        widget=forms.DateInput(attrs={'type': 'date', 'class': 'form-control'}, format='%Y-%m-%d'),
+    )
+    competencia = forms.CharField(
+        label='Competência do serviço (MM/AAAA)',
+        max_length=10,
+        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': '10/2026'}),
+    )
+    valor_bruto = forms.DecimalField(
+        label='Valor bruto (R$)',
+        max_digits=14,
+        decimal_places=2,
+        min_value=Decimal('0.01'),
+        widget=forms.NumberInput(attrs={'class': 'form-control', 'step': '0.01'}),
+    )
+    municipio = forms.CharField(
+        label='Município cadastrado',
+        max_length=120,
+        required=False,
+        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Ex: Aracaju/SE'}),
+    )
+    observacoes = forms.CharField(
+        label='Observações',
+        required=False,
+        widget=forms.Textarea(attrs={'rows': 2, 'class': 'form-control'}),
+    )
+
+    def clean_numero(self):
+        value = (self.cleaned_data.get('numero') or '').strip()
+        if not value:
+            raise forms.ValidationError('Informe o número da NFS-e.')
+        return value
+
+    def clean_competencia(self):
+        import datetime
+        raw = (self.cleaned_data.get('competencia') or '').strip()
+        for fmt in ('%m/%Y', '%Y-%m', '%Y-%m-%d', '%d/%m/%Y'):
+            try:
+                parsed = datetime.datetime.strptime(raw, fmt).date()
+                return parsed.replace(day=1)
+            except ValueError:
+                continue
+        raise forms.ValidationError('Informe a competência no formato MM/AAAA (ex.: 10/2026) ou AAAA-MM.')
+
+
 class CategoriaFinanceiraForm(Estilizado):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

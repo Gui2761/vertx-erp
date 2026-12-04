@@ -63,11 +63,17 @@ class ClienteDetailView(LoginRequiredMixin, generic.DetailView):
         ctx["contatos"] = self.object.contatos.all()
         ctx["equipamentos"] = self.object.equipamentos.all() if hasattr(self.object, "equipamentos") else []
         role = getattr(getattr(self.request, 'membership', None), 'role', '')
+        ctx['is_admin_or_gestor'] = role in ('ADMIN', 'GESTOR')
+        ctx['can_create_unidade'] = ctx['is_admin_or_gestor']
+        ctx['can_create_equipamento'] = role in ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA')
         if role == 'TECNICO':
-            from operacao.technician_access import scoped_records
+            from operacao.technician_access import scoped_records, technician_scope
             ctx['unidades'] = scoped_records(self.request.user, self.object.unidades.all(), 'unidade')
             ctx['equipamentos'] = scoped_records(self.request.user, self.object.equipamentos.all(), 'equipamento')
             ctx['contatos'] = []
+            in_scope = self.object.pk in technician_scope(self.request.user)['client_ids']
+            ctx['can_create_unidade'] = in_scope
+            ctx['can_create_equipamento'] = in_scope
         from operacao.history import related
         ctx.update(related(self.request.user, self.object))
         return ctx
@@ -148,15 +154,60 @@ class ClienteUpdateView(LoginRequiredMixin, PerfilRequeridoMixin, generic.Update
 
 
 class UnidadeCreateView(LoginRequiredMixin, PerfilRequeridoMixin, generic.CreateView):
-    perfis_permitidos = ('ADMIN', 'GESTOR')
+    perfis_permitidos = ('ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'TECNICO')
     model = Unidade
     form_class = UnidadeForm
     template_name = "clientes/unidade_form.html"
 
+    def dispatch(self, request, *args, **kwargs):
+        from django.core.exceptions import PermissionDenied
+        from platform_core.access import effective_role
+        if request.user.is_authenticated and effective_role(request.user) == 'TECNICO':
+            from operacao.technician_access import autorizar_cliente_unidade_tecnico, technician_scope
+            if not technician_scope(request.user)['client_ids']:
+                raise PermissionDenied('Técnico sem cliente ou contrato autorizado para cadastrar unidade.')
+            cid = request.POST.get('cliente') if request.method == 'POST' else request.GET.get('cliente')
+            if cid:
+                if not str(cid).isdigit():
+                    raise PermissionDenied('Cliente inválido.')
+                ctr = request.POST.get('contrato') or request.GET.get('contrato')
+                autorizar_cliente_unidade_tecnico(
+                    request.user,
+                    cliente_id=int(cid),
+                    contrato_id=int(ctr) if ctr and str(ctr).isdigit() else None,
+                )
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_form(self, form_class=None):
+        from platform_core.access import effective_role
+        form = super().get_form(form_class)
+        if effective_role(self.request.user) == 'TECNICO':
+            from operacao.technician_access import scoped_records
+            form.fields['cliente'].queryset = scoped_records(
+                self.request.user, form.fields['cliente'].queryset.filter(ativo=True), 'cliente'
+            )
+        return form
+
     @transaction.atomic
     def form_valid(self, form):
+        from platform_core.access import effective_role
+        if effective_role(self.request.user) == 'TECNICO':
+            from operacao.technician_access import autorizar_cliente_unidade_tecnico
+            cliente_obj = form.cleaned_data.get('cliente')
+            raw_ctr = self.request.POST.get('contrato') or self.request.GET.get('contrato')
+            autorizar_cliente_unidade_tecnico(
+                self.request.user,
+                cliente_id=cliente_obj.pk if cliente_obj else None,
+                contrato_id=int(raw_ctr) if raw_ctr and str(raw_ctr).isdigit() else None,
+            )
         previous = previous_values(form)
         response = super().form_valid(form)
+        raw_ctr = self.request.POST.get('contrato') or self.request.GET.get('contrato')
+        if raw_ctr and str(raw_ctr).isdigit():
+            from gestao.models import Contrato, ContratoUnidade
+            ctr = Contrato.objects.filter(pk=int(raw_ctr), cliente=self.object.cliente).first()
+            if ctr and ContratoUnidade.objects.filter(contrato=ctr).exists():
+                ContratoUnidade.objects.get_or_create(contrato=ctr, unidade=self.object)
         record_write(self.request, self.object, previous)
         return response
 
@@ -168,7 +219,16 @@ class UnidadeCreateView(LoginRequiredMixin, PerfilRequeridoMixin, generic.Create
         return initial
 
     def get_success_url(self):
+        from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+        from django.utils.http import url_has_allowed_host_and_scheme
         messages.success(self.request, "Unidade cadastrada com sucesso.")
+        next_url = (self.request.POST.get('next') or self.request.GET.get('next') or '').strip()
+        if next_url and next_url.startswith('/') and url_has_allowed_host_and_scheme(next_url, allowed_hosts={self.request.get_host()}):
+            parsed = urlparse(next_url)
+            params = dict(parse_qsl(parsed.query))
+            params['cliente'] = str(self.object.cliente_id)
+            params['created_unidade'] = str(self.object.pk)
+            return urlunparse(parsed._replace(query=urlencode(params)))
         return reverse_lazy("clientes:cliente_detail", kwargs={"pk": self.object.cliente_id})
 
 

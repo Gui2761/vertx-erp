@@ -15,7 +15,7 @@ from platform_core.access import effective_role, require_erp
 from platform_core.audit import previous_values, record_write
 from gestao import models as g, forms as gf
 from gestao.views import value, page_query
-from . import models as m, forms, services, permissions
+from . import models as m, forms, services, permissions, stock
 
 RESOURCES = {
     'conhecimento': (m.ArtigoConhecimento, forms.ConhecimentoForm, 'operacional', 'operacional', 'Base de conhecimento', ['titulo', 'fabricante', 'modelo', 'ativo']),
@@ -167,6 +167,8 @@ def editar(request, resource, pk=None):
                     obj = services.salvar_chamado(request.user, form, form.cleaned_data.get('request_id'))
                 else:
                     obj = form.save()
+                if resource == 'compra':
+                    stock.sincronizar_avisos_compra_os(purchase=obj)
                 record_write(request, obj, before)
         except ValidationError as exc:
             form.add_error(None, '; '.join(exc.messages))
@@ -249,6 +251,8 @@ def item(request, resource, pk, item_id=None, kind='item'):
         if resource == 'venda':
             obj.custo_unitario = obj.peca.custo_aquisicao
         obj.save()
+        if resource == 'compra' and kind == 'item':
+            stock.sincronizar_avisos_compra_os(purchase=parent)
         record_write(request, obj, before)
         return redirect('operacao:' + resource + '_detalhe', pk=pk)
     return render(request, 'operacao/form.html', {'titulo': f'{kind.capitalize()} · {parent}', 'form': form, 'back_url': reverse('operacao:' + resource + '_detalhe', args=[pk])}, status=400 if request.method == 'POST' else 200)
@@ -481,14 +485,24 @@ def necessidade_compra(request, pk):
 
 @login_required
 def necessidades(request):
-    require_erp(request.user, roles=['ADMIN', 'GESTOR', 'ESTOQUE', 'TECNICO'])
-    rows = m.NecessidadePecaOS.objects.select_related('ordem', 'peca', 'deposito', 'compra').filter(resolvida_em__isnull=True).exclude(ordem__status__in=m.ENCERRADAS)
+    require_erp(request.user, roles=['ADMIN', 'GESTOR', 'GERENTE_ASSISTENCIA', 'ESTOQUE', 'COMPRAS', 'TECNICO'])
+    rows = (
+        m.NecessidadePecaOS.objects.select_related('ordem__cliente', 'ordem__unidade', 'peca', 'deposito', 'compra')
+        .filter(resolvida_em__isnull=True)
+        .exclude(ordem__status__in=m.ENCERRADAS)
+    )
     if effective_role(request.user) == 'TECNICO':
         from ordens.services import visiveis
         rows = rows.filter(ordem__in=visiveis(request.user))
-    from .stock import need_remaining
-    data = [{'need': row, 'pendente': need_remaining(row)} for row in rows.order_by('criado_em')]
-    return render(request, 'operacao/necessidades.html', {'rows': data, 'can_buy': effective_role(request.user) in ['ADMIN', 'GESTOR', 'ESTOQUE']})
+    data = [
+        {'need': row, 'pendente': info['restante'], **info}
+        for row in rows.order_by('criado_em')
+        for info in [stock.avaliar_necessidade_compra(row)]
+        if info['restante']
+    ]
+    can_buy = permissions.allowed(request.user, 'compras') or effective_role(request.user) in ['ADMIN', 'GESTOR', 'ESTOQUE', 'COMPRAS']
+    can_resolve = permissions.allowed(request.user, 'estoque_escrever') or permissions.allowed(request.user, 'compras')
+    return render(request, 'operacao/necessidades.html', {'rows': data, 'can_buy': can_buy, 'can_resolve': can_resolve})
 
 @login_required
 @require_POST

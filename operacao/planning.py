@@ -52,7 +52,7 @@ def filtered(events,data):
         if data.get('q') and data['q'].casefold() not in ' '.join(str(event[key]) for key in ['numero','title','cliente','equipamento','unidade','tecnico','contrato']).casefold():
             continue
         group=data.get('grupo')
-        if group=='ATRASADAS' and not event['late'] or group=='NAO_PLANEJADAS' and not event['unplanned'] or group=='SEM_TECNICO' and event['tecnico_id'] or group=='CONFLITOS' and not event['conflicts'] or group=='AG_PECA' and event['status_code']!='AG_PECA' or group=='PREVENTIVAS' and event['kind'] not in ['PREVENTIVA', 'VISITA'] or group=='PREVENTIVAS_ATRASADAS' and (event['kind'] not in ['PREVENTIVA', 'VISITA'] or not event['late']):
+        if group=='ATRASADAS' and not event['late'] or group=='NAO_PLANEJADAS' and not event['unplanned'] or group=='SEM_TECNICO' and event['tecnico_id'] or group=='CONFLITOS' and not event['conflicts'] or group=='AG_PECA' and not (event.get('aguardando_peca') or event['status_code']=='AG_PECA') or group=='PREVENTIVAS' and event['kind'] not in ['PREVENTIVA', 'VISITA'] or group=='PREVENTIVAS_ATRASADAS' and (event['kind'] not in ['PREVENTIVA', 'VISITA'] or not event['late']):
             continue
         result.append(event)
     return result
@@ -88,7 +88,7 @@ def calendario(request):
             event['url']=reverse('operacao:planning_detail',args=[event['id']])
     active=[event for event in events if event['status_code'] not in ENCERRADAS]
     summaries=[]
-    for label,group,predicate in [('Atrasadas','ATRASADAS',lambda e:e['late']),('Não planejadas','NAO_PLANEJADAS',lambda e:e['unplanned']),('Conflitos','CONFLITOS',lambda e:bool(e['conflicts'])),('Aguardando peças','AG_PECA',lambda e:e['status_code']=='AG_PECA'),('Preventivas atrasadas','PREVENTIVAS_ATRASADAS',lambda e:e['kind']!='OS' and e['late'])]:
+    for label,group,predicate in [('Atrasadas','ATRASADAS',lambda e:e['late']),('Não planejadas','NAO_PLANEJADAS',lambda e:e['unplanned']),('Conflitos','CONFLITOS',lambda e:bool(e['conflicts'])),('Aguardando peças','AG_PECA',lambda e:bool(e.get('aguardando_peca') or e['status_code']=='AG_PECA')),('Preventivas atrasadas','PREVENTIVAS_ATRASADAS',lambda e:e['kind']!='OS' and e['late'])]:
         summaries.append({'label':label,'total':sum(predicate(event) for event in active),'url':'?'+urlencode({'grupo':group,'modo':'LISTA','visao':mode,'data':selected.isoformat()})})
     matching=filtered(events,data)
     queue=sorted([event for event in matching if event['unplanned'] and event['status_code'] not in ENCERRADAS],key=lambda e:(e['prioridade_code']!='URGENTE',not e['late'],e.get('abertura',''),e['id']))
