@@ -315,8 +315,20 @@ class FiscalConcurrencyTests(FiscalData,TransactionTestCase):
 class FiscalMigrationPreservationTests(CommerceData,TransactionTestCase):
     def test_0019_preserves_every_old_column_and_legacy_fiscal_document(self):
         from django.db.migrations.executor import MigrationExecutor
+        from platform_core.models import ERPCatalog
         self.assertTrue(connection.settings_dict['NAME'].startswith('test_'))
         self.assertEqual(connection.settings_dict['HOST'],'127.0.0.1')
+        ERPCatalog.objects.get_or_create(
+            code='gestao-publica',
+            defaults={
+                'name': 'VERTYX Gestão Pública',
+                'description': 'Estrutura e gestão municipal.',
+                'active': True,
+                'operational': True,
+                'public_path': '/gestao-publica/',
+                'entry_path': '/gestao-publica/',
+            },
+        )
         executor=MigrationExecutor(connection)
         self.setup_commerce()
         with tenant_context(self.a):
@@ -338,9 +350,9 @@ class FiscalMigrationPreservationTests(CommerceData,TransactionTestCase):
                 return data
             before=snapshot();MigrationExecutor(connection).migrate([('operacao','0019_fiscal_foundation')])
             self.assertEqual(snapshot(),before)
-            with tenant_context(self.a):
-                doc=m.DocumentoFiscal.objects.get(pk=olddoc.pk)
-                self.assertEqual((doc.numero,doc.serie,doc.status,doc.ambiente),('8','OLD','RASCUNHO','SANDBOX'))
-                self.assertIsNone(doc.configuracao_fiscal_id);self.assertEqual(doc.snapshot_fiscal,{})
+            state_0019=MigrationExecutor(connection).loader.project_state([('operacao','0019_fiscal_foundation')]).apps
+            doc=state_0019.get_model('operacao','DocumentoFiscal')._base_manager.get(pk=olddoc.pk)
+            self.assertEqual((doc.numero,doc.serie,doc.status,doc.ambiente),('8','OLD','RASCUNHO','SANDBOX'))
+            self.assertIsNone(doc.configuracao_fiscal_id);self.assertEqual(doc.snapshot_fiscal,{})
         finally:
             executor=MigrationExecutor(connection);executor.migrate(executor.loader.graph.leaf_nodes())

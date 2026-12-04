@@ -436,7 +436,7 @@ def _liquidar_cobranca_locked(
 @transaction.atomic
 def consultar_cobranca_bancaria(user, cobranca_id: int, *, transporte=None) -> m.CobrancaBancaria:
     require(user, 'financeiro')
-    cob = m.CobrancaBancaria.objects.select_for_update().select_related('integracao', 'conta').get(pk=cobranca_id)
+    cob = m.CobrancaBancaria.objects.select_for_update(of=('self',)).select_related('integracao', 'conta').get(pk=cobranca_id)
     provedor = obter_provedor_banco(cob.integracao, transporte=transporte)
     ret = provedor.consultar_cobranca(cob)
     status = str(ret.get('status') or cob.status).upper()
@@ -463,7 +463,7 @@ def sincronizar_extrato_api(
 ) -> dict[str, Any]:
     """Importa lançamentos de extrato bancário via API e concilia cobranças automaticamente."""
     require(user, 'financeiro_escrever')
-    integracao = m.IntegracaoBancaria.objects.select_for_update().select_related('conta').get(pk=integracao_id, ativo=True)
+    integracao = m.IntegracaoBancaria.objects.select_for_update(of=('self',)).select_related('conta').get(pk=integracao_id, ativo=True)
     dt_fim = fim or timezone.localdate()
     dt_inicio = inicio or (dt_fim - timezone.timedelta(days=7))
     provedor = obter_provedor_banco(integracao, transporte=transporte)
@@ -590,7 +590,7 @@ def processar_webhook_bancario(
 def simular_liquidacao_sandbox(user, cobranca_id: int) -> m.WebhookBancarioEvento:
     """Simula confirmação bancária em ambiente SANDBOX/SIMULADO sem sobrescrever token de webhook."""
     require(user, 'financeiro_escrever')
-    cob = m.CobrancaBancaria.objects.select_for_update().select_related('integracao').get(pk=cobranca_id)
+    cob = m.CobrancaBancaria.objects.select_for_update(of=('self',)).select_related('integracao').get(pk=cobranca_id)
     if cob.integracao.ambiente != 'SANDBOX' and cob.integracao.provedor != 'SIMULADO':
         raise ValidationError('Simulação de liquidação permitida apenas em conta Sandbox ou Simulada.')
     cob = _liquidar_cobranca_locked(user, cob, valor_pago=cob.valor, data_pagamento=timezone.localdate())

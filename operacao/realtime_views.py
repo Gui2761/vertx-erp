@@ -4,12 +4,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import threading
 import time
 
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
-from django.db import DatabaseError
+from django.db import DatabaseError, connection, connections
 from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
@@ -56,6 +57,11 @@ def _safe_fetch_authorized_delta(user_id: int, org_id: int, since_id: int | None
         return fetch_authorized_delta(user_id, org_id, since_id, limit=limit)
     finally:
         close_stale_connections()
+        if (
+            threading.current_thread() is not threading.main_thread()
+            and not getattr(connection, 'in_atomic_block', False)
+        ):
+            connections.close_all()
 
 
 async def realtime_stream(request):

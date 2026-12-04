@@ -463,8 +463,10 @@ class NFCeMigrationPreservationTests(FiscalData,TransactionTestCase):
                 return rows
             before=snapshot();MigrationExecutor(connection).migrate([('operacao','0021_nfce_response_code')])
             self.assertEqual(snapshot(),before)
-            with tenant_context(self.a):
-                doc.refresh_from_db();self.assertEqual(doc.status,'AUTORIZADA');self.assertTrue(doc.chave.startswith('SIM-'))
-                self.assertEqual(m.ConfiguracaoNFCe.objects.count(),0);self.assertEqual(m.PagamentoFiscalNFCe.objects.count(),0)
+            state_0021=MigrationExecutor(connection).loader.project_state([('operacao','0021_nfce_response_code')]).apps
+            doc_0021=state_0021.get_model('operacao','DocumentoFiscal')._base_manager.get(pk=doc.pk)
+            self.assertEqual(doc_0021.status,'AUTORIZADA');self.assertTrue(doc_0021.chave.startswith('SIM-'))
+            self.assertEqual(state_0021.get_model('operacao','ConfiguracaoNFCe')._base_manager.count(),0)
+            self.assertEqual(state_0021.get_model('operacao','PagamentoFiscalNFCe')._base_manager.count(),0)
         finally:
             executor=MigrationExecutor(connection);executor.migrate(executor.loader.graph.leaf_nodes())

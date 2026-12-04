@@ -261,6 +261,18 @@ class OvertimeConcurrencyTests(OvertimeFixture,TransactionTestCase):
 @skipUnless(connection.vendor=='postgresql','Migration preservation on PostgreSQL')
 class OvertimeMigrationTests(OvertimeFixture,TransactionTestCase):
     def test_additive_migration_preserves_legacy_marks_closed_snapshot_and_tenants(self):
+        from platform_core.models import ERPCatalog
+        ERPCatalog.objects.get_or_create(
+            code='gestao-publica',
+            defaults={
+                'name': 'VERTYX Gestão Pública',
+                'description': 'Estrutura e gestão municipal.',
+                'active': True,
+                'operational': True,
+                'public_path': '/gestao-publica/',
+                'entry_path': '/gestao-publica/',
+            },
+        )
         self.setup_overtime()
         executor=MigrationExecutor(connection);latest=executor.loader.graph.leaf_nodes()
         try:

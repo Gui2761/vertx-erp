@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from django.conf import settings
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, connection, connections, transaction
 from django.utils import timezone
 
 from platform_core.access import effective_role, has_erp_access, membership_for
@@ -170,44 +170,49 @@ def _send_web_push_batch(org_id: int, event_data: dict[str, Any], recipient_user
     from platform_core.models import Organization
     from .realtime_models import PushSubscription
 
-    org = Organization.objects.filter(pk=org_id, status='ATIVA').first()
-    if not org:
-        return
+    try:
+        org = Organization.objects.filter(pk=org_id, status='ATIVA').first()
+        if not org:
+            return
 
-    vapid_claims = {'sub': getattr(settings, 'VAPID_SUBJECT', 'mailto:suporte@vertyxerp.com.br')}
-    payload_bytes = json.dumps(event_data, ensure_ascii=False)
+        vapid_claims = {'sub': getattr(settings, 'VAPID_SUBJECT', 'mailto:suporte@vertyxerp.com.br')}
+        payload_bytes = json.dumps(event_data, ensure_ascii=False)
 
-    with tenant_context(org):
-        subs = list(
-            PushSubscription.objects.filter(
-                usuario_id__in=recipient_user_ids,
-                usuario__is_active=True,
-                ativo=True,
-            )
-        )
-        for sub in subs:
-            try:
-                webpush(
-                    subscription_info={
-                        'endpoint': sub.endpoint,
-                        'keys': {'p256dh': sub.p256dh, 'auth': sub.auth},
-                    },
-                    data=payload_bytes,
-                    vapid_private_key=vapid_private,
-                    vapid_claims=vapid_claims,
-                    ttl=120,
+        with tenant_context(org):
+            subs = list(
+                PushSubscription.objects.filter(
+                    usuario_id__in=recipient_user_ids,
+                    usuario__is_active=True,
+                    ativo=True,
                 )
-                sub.ultimo_envio_em = timezone.now()
-                sub.save(update_fields=['ultimo_envio_em'])
-            except WebPushException as exc:
-                status_code = getattr(getattr(exc, 'response', None), 'status_code', None)
-                if status_code in (404, 410):
-                    sub.ativo = False
-                    sub.save(update_fields=['ativo'])
-                else:
-                    logger.debug('Web Push não entregue (%s): %s', status_code, exc)
-            except Exception as exc:
-                logger.debug('Erro inesperado ao enviar Web Push: %s', exc)
+            )
+            for sub in subs:
+                try:
+                    webpush(
+                        subscription_info={
+                            'endpoint': sub.endpoint,
+                            'keys': {'p256dh': sub.p256dh, 'auth': sub.auth},
+                        },
+                        data=payload_bytes,
+                        vapid_private_key=vapid_private,
+                        vapid_claims=vapid_claims,
+                        ttl=120,
+                    )
+                    sub.ultimo_envio_em = timezone.now()
+                    sub.save(update_fields=['ultimo_envio_em'])
+                except WebPushException as exc:
+                    status_code = getattr(getattr(exc, 'response', None), 'status_code', None)
+                    if status_code in (404, 410):
+                        sub.ativo = False
+                        sub.save(update_fields=['ativo'])
+                    else:
+                        logger.debug('Web Push não entregue (%s): %s', status_code, exc)
+                except Exception as exc:
+                    logger.debug('Erro inesperado ao enviar Web Push: %s', exc)
+    finally:
+        # Encerra conexões da thread do executor para evitar vazamento de sockets e bloqueio no DROP DATABASE.
+        if threading.current_thread() is not threading.main_thread():
+            connections.close_all()
 
 
 def _compute_push_recipient_ids(org, event) -> list[int]:

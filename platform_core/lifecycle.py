@@ -46,9 +46,13 @@ def uptime_seconds() -> float:
 
 def close_stale_connections() -> None:
     """Fecha conexões obsoletas ou com falha em threads assíncronas/SSE no PostgreSQL."""
+    from django.db import connections
+
     try:
         if connection.vendor == 'postgresql':
-            close_old_connections()
+            for conn in connections.all(initialized_only=True):
+                if not getattr(conn, 'in_atomic_block', False):
+                    conn.close_if_unusable_or_obsolete()
     except Exception as exc:
         logger.debug('close_stale_connections_error=%s', type(exc).__name__)
 

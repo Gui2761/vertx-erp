@@ -374,7 +374,7 @@ def emitir_nfce_pdv_com_rtc(
 def sincronizar_nfce_contingencia(user, *, documento_id: int | None = None) -> dict[str, Any]:
     """Sincroniza cupons NFC-e emitidos em Contingência Offline PDV (tpEmis=9) com a SEFAZ."""
     require(user, 'fiscal_emitir')
-    qs = m.DocumentoFiscal.objects.select_for_update().select_related('detalhesnfce').filter(
+    qs = m.DocumentoFiscal.objects.select_for_update(of=('self',)).select_related('detalhesnfce').filter(
         tipo='NFCE',
         status='CONTINGENCIA',
     )

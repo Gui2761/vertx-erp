@@ -84,8 +84,9 @@ def health_ready(request):
     except DatabaseError as exc:
         # Tenta descartar apenas conexão SSL obsoleta uma única vez antes de falhar readiness.
         try:
-            close_old_connections()
-            connection.close_if_unusable_or_obsolete()
+            if not getattr(connection, 'in_atomic_block', False):
+                close_old_connections()
+                connection.close_if_unusable_or_obsolete()
             _check_database()
         except DatabaseError as retry_exc:
             operation_failure('health_ready_database_failed', retry_exc)
