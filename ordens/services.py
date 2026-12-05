@@ -251,17 +251,21 @@ def aplicar_modelo_checklist(ordem):
 
 @transaction.atomic
 def criar(user, form):
+    from operacao.technician_access import (
+        authorized_equipments_queryset,
+        autorizar_cliente_unidade_tecnico,
+        has_disabled_technician_profile,
+        resolve_field_technician_profile,
+        technician_scope,
+    )
     from platform_core.access import effective_role, require_erp
-    from contas.models import Tecnico
     require_erp(user)
     is_tech = not gestor(user) and effective_role(user) == 'TECNICO'
-    tech_profile = None
     if not gestor(user):
         if not is_tech:
             raise PermissionDenied('Você não tem autorização para abrir Ordem de Serviço.')
-        tech_profile = Tecnico.objects.filter(usuario=user, ativo=True).first()
-        if not tech_profile:
-            raise PermissionDenied('Técnico ativo necessário para abrir Ordem de Serviço em campo.')
+        if not technician_scope(user)['client_ids'] or has_disabled_technician_profile(user):
+            raise PermissionDenied('Técnico sem cliente ou contrato autorizado para abrir OS em campo.')
     from platform_core.saas_services import verificar_limite
     verificar_limite(current_organization(), 'ordens_mes')
     from operacao.planning_services import lock_planning, validate_conflicts
@@ -269,7 +273,6 @@ def criar(user, form):
     ordem = form.save(commit=False)
     aux_list = list(form.cleaned_data.get('auxiliares', []))
     if is_tech:
-        from operacao.technician_access import autorizar_cliente_unidade_tecnico, authorized_equipments_queryset
         autorizar_cliente_unidade_tecnico(
             user,
             cliente_id=ordem.cliente_id,
@@ -280,6 +283,9 @@ def criar(user, form):
             user, cliente_id=ordem.cliente_id, unidade_id=ordem.unidade_id, include_unlinked=True
         ).filter(pk=ordem.equipamento_id).exists():
             raise PermissionDenied('Equipamento fora do escopo autorizado para este técnico.')
+        tech_profile = resolve_field_technician_profile(user, create_if_missing=True)
+        if not tech_profile:
+            raise PermissionDenied('Técnico ativo necessário para abrir Ordem de Serviço em campo.')
         ordem.tecnico = tech_profile
         aux_list = []
     if ordem.contrato_id and getattr(ordem.contrato, 'sla_horas', None):

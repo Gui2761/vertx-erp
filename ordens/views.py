@@ -107,6 +107,7 @@ def _form_context_extras(user):
         can_unit = True
     elif effective_role(user) == 'TECNICO':
         from operacao.technician_access import (
+            authorized_contract_unit_ids,
             authorized_equipments_queryset,
             authorized_units_queryset,
             technician_scope,
@@ -127,10 +128,21 @@ def _form_context_extras(user):
         can_quick = False
         can_unit = False
 
-    contratos = [
-        {'id': c.pk, 'numero': c.numero, 'cliente_id': c.cliente_id, 'unidades': list(c.unidades.values_list('pk', flat=True))}
-        for c in contratos_qs
-    ]
+    if not is_gestor and effective_role(user) == 'TECNICO':
+        contratos = []
+        for c in contratos_qs:
+            c_allowed = authorized_contract_unit_ids(user, c.pk)
+            contratos.append({
+                'id': c.pk,
+                'numero': c.numero,
+                'cliente_id': c.cliente_id,
+                'unidades': sorted(c_allowed) if c_allowed is not None else list(c.unidades.values_list('pk', flat=True)),
+            })
+    else:
+        contratos = [
+            {'id': c.pk, 'numero': c.numero, 'cliente_id': c.cliente_id, 'unidades': list(c.unidades.values_list('pk', flat=True))}
+            for c in contratos_qs
+        ]
     return {
         'opcoes_os_json': {'unidades': unidades, 'contratos': contratos, 'equipamentos': equipamentos},
         'can_quick_equipment': can_quick,
@@ -149,6 +161,8 @@ def criar(request):
         authorized_equipments_queryset,
         authorized_units_queryset,
         autorizar_cliente_unidade_tecnico,
+        has_disabled_technician_profile,
+        resolve_field_technician_profile,
         scoped_records,
         technician_scope,
     )
@@ -173,10 +187,11 @@ def criar(request):
 
     if not is_gestor:
         scope = technician_scope(request.user)
-        tech_profile = Tecnico.objects.filter(usuario=request.user, ativo=True).first()
-        if not tech_profile or not scope['client_ids']:
+        if not scope['client_ids'] or has_disabled_technician_profile(request.user):
             raise PermissionDenied('Técnico sem cliente ou contrato autorizado para abrir OS em campo.')
-        initial['tecnico'] = tech_profile.pk
+        tech_profile = resolve_field_technician_profile(request.user, create_if_missing=False)
+        if tech_profile:
+            initial['tecnico'] = tech_profile.pk
         if request.method == 'POST':
             raw_cid = request.POST.get('cliente')
             if not raw_cid or not str(raw_cid).isdigit():
@@ -209,8 +224,12 @@ def criar(request):
         form.fields['equipamento'].queryset = authorized_equipments_queryset(
             request.user, include_unlinked=True
         )
-        form.fields['tecnico'].queryset = Tecnico.objects.filter(pk=tech_profile.pk)
-        form.fields['tecnico'].initial = tech_profile.pk
+        if tech_profile:
+            form.fields['tecnico'].queryset = Tecnico.objects.filter(pk=tech_profile.pk)
+            form.fields['tecnico'].initial = tech_profile.pk
+        else:
+            form.fields['tecnico'].queryset = Tecnico.objects.none()
+            form.fields['tecnico'].required = False
         form.fields['auxiliares'].queryset = Tecnico.objects.none()
 
     if request.method == 'POST' and form.is_valid():
