@@ -301,3 +301,263 @@ class PwaTecnicoCampoTests(Block2Fixtures, TestCase):
             self.assertEqual(self.client.get(reverse('ordens:criar')).status_code, 403)
             self.assertEqual(self.client.get(reverse('clientes:unidade_create')).status_code, 403)
             self.assertEqual(self.client.get(reverse('equipamentos:equipamento_create')).status_code, 403)
+
+    def test_denys_tecnico_executor_tres_contratos_plano_empresarial_acesso_e_isolamento(self):
+        from operacao.contract_governance import conceder_vinculo_contrato, revogar_vinculo_contrato
+        from platform_core.models import OrganizationMembership
+        from platform_core.saas_models import AssinaturaSaaS, PlanoSaaS
+        from platform_core.saas_services import aplicar_modulos
+
+        plan_empresarial = PlanoSaaS.objects.get(slug='empresarial')
+        AssinaturaSaaS.objects.update_or_create(
+            organization=self.a, defaults={'plano': plan_empresarial}
+        )
+        aplicar_modulos(self.a, plan_empresarial)
+
+        with tenant_context(self.b):
+            cliente_b = self.db['customer']
+            ubs_b = self.db['unit']
+            eq_b = self.db['equipment']
+            ctr_b = g.Contrato.objects.create(
+                numero='CTR-ORGB-01',
+                cliente=cliente_b,
+                data_inicial=self.today,
+                data_final=self.today + timezone.timedelta(days=365),
+                valor=Decimal('4000.00'),
+            )
+            tech_org_b = self.user('tech-org-b', self.b, 'TECNICO')
+            Tecnico.objects.create(nome='Tech Org B', usuario=tech_org_b, ativo=True)
+            conceder_vinculo_contrato(
+                self.admin_b,
+                usuario_id=tech_org_b.pk,
+                contrato_id=ctr_b.pk,
+                papel='TECNICO',
+                todas_unidades=True,
+            )
+
+        with tenant_context(self.a):
+            denyssontec = self.user('DENYSSONTEC', self.a, 'TECNICO')
+            # Sem ficha Tecnico prévia nem OS/chamado/preventiva pré-atribuída; apenas vínculo como Técnico Executor
+            mem_denys = OrganizationMembership.objects.get(user=denyssontec, organization=self.a)
+            self.assertEqual(mem_denys.role, 'TECNICO')
+            self.assertFalse(denyssontec.is_administrador)
+            self.assertFalse(denyssontec.is_gestor)
+
+            cli1 = Cliente.objects.create(nome_razao_social='FMS Município Alpha', cpf_cnpj='11222333000101')
+            ubs1 = Unidade.objects.create(cliente=cli1, nome='UBS Alpha Centro', tipo='UBS')
+            hosp1 = Unidade.objects.create(cliente=cli1, nome='Hospital Municipal Alpha', tipo='HOSPITAL')
+            cli2 = Cliente.objects.create(nome_razao_social='FMS Município Beta', cpf_cnpj='11222333000102')
+            ubs2 = Unidade.objects.create(cliente=cli2, nome='UBS Beta Sul', tipo='UBS')
+            cli3 = Cliente.objects.create(nome_razao_social='FMS Município Gama', cpf_cnpj='11222333000103')
+            ubs3 = Unidade.objects.create(cliente=cli3, nome='Hospital Gama Geral', tipo='HOSPITAL')
+            cli_nao_autorizado = Cliente.objects.create(nome_razao_social='Cliente Sem Vínculo Delta', cpf_cnpj='11222333000104')
+            ubs_nao_aut = Unidade.objects.create(cliente=cli_nao_autorizado, nome='UBS Delta', tipo='UBS')
+
+            ctr1 = g.Contrato.objects.create(
+                numero='CTR-EXEC-01',
+                cliente=cli1,
+                data_inicial=self.today,
+                data_final=self.today + timezone.timedelta(days=365),
+                valor=Decimal('10000.00'),
+            )
+            g.ContratoUnidade.objects.create(contrato=ctr1, unidade=ubs1)
+            g.ContratoUnidade.objects.create(contrato=ctr1, unidade=hosp1)
+
+            ctr2 = g.Contrato.objects.create(
+                numero='CTR-EXEC-02',
+                cliente=cli2,
+                data_inicial=self.today,
+                data_final=self.today + timezone.timedelta(days=365),
+                valor=Decimal('12000.00'),
+            )
+            # Contrato 2 sem ContratoUnidade explícito (todas unidades ativas do cliente liberadas)
+
+            ctr3 = g.Contrato.objects.create(
+                numero='CTR-EXEC-03',
+                cliente=cli3,
+                data_inicial=self.today,
+                data_final=self.today + timezone.timedelta(days=365),
+                valor=Decimal('15000.00'),
+            )
+            g.ContratoUnidade.objects.create(contrato=ctr3, unidade=ubs3)
+
+            ctr_outro = g.Contrato.objects.create(
+                numero='CTR-FORA-04',
+                cliente=cli_nao_autorizado,
+                data_inicial=self.today,
+                data_final=self.today + timezone.timedelta(days=365),
+                valor=Decimal('8000.00'),
+            )
+
+            # Vincula DENYSSONTEC como Técnico Executor (papel='TECNICO') nos 3 contratos ativos
+            v1 = conceder_vinculo_contrato(
+                self.admin, usuario_id=denyssontec.pk, contrato_id=ctr1.pk, papel='TECNICO', todas_unidades=True
+            )
+            v2 = conceder_vinculo_contrato(
+                self.admin, usuario_id=denyssontec.pk, contrato_id=ctr2.pk, papel='TECNICO', todas_unidades=True
+            )
+            v3 = conceder_vinculo_contrato(
+                self.admin, usuario_id=denyssontec.pk, contrato_id=ctr3.pk, papel='TECNICO', todas_unidades=True
+            )
+
+            # 1) DENYSSONTEC acessa /ordens/nova/, /equipamentos/novo/, /clientes/unidades/nova/ e /tecnico/
+            self.client.force_login(denyssontec)
+            self.assertEqual(self.client.get(reverse('operacao:tecnico')).status_code, 200)
+
+            resp_nova = self.client.get(reverse('ordens:criar'))
+            self.assertEqual(resp_nova.status_code, 200)
+            self.assertContains(resp_nova, 'CTR-EXEC-01')
+            self.assertContains(resp_nova, 'CTR-EXEC-02')
+            self.assertContains(resp_nova, 'CTR-EXEC-03')
+            self.assertContains(resp_nova, ubs1.nome)
+            self.assertContains(resp_nova, hosp1.nome)
+            self.assertContains(resp_nova, ubs2.nome)
+            self.assertContains(resp_nova, ubs3.nome)
+            self.assertNotContains(resp_nova, 'CTR-FORA-04')
+            self.assertNotContains(resp_nova, ubs_nao_aut.nome)
+
+            resp_eq_get = self.client.get(reverse('equipamentos:equipamento_create'))
+            self.assertEqual(resp_eq_get.status_code, 200)
+            self.assertContains(resp_eq_get, cli1.nome_razao_social)
+            self.assertNotContains(resp_eq_get, cli_nao_autorizado.nome_razao_social)
+
+            self.assertEqual(self.client.get(reverse('clientes:unidade_create')).status_code, 200)
+
+            # Cria equipamento em campo e abre OS em campo dentro do contrato autorizado
+            resp_eq_post = self.client.post(
+                reverse('equipamentos:equipamento_create'),
+                {
+                    'cliente': cli2.pk,
+                    'unidade': ubs2.pk,
+                    'categoria': self.categoria.pk,
+                    'nome': 'Monitor Multiparametro Denysson',
+                    'numero_serie': 'DEN-001',
+                    'situacao_operacional': 'OK',
+                },
+            )
+            self.assertEqual(resp_eq_post.status_code, 302)
+            eq_criado = Equipamento.objects.get(cliente=cli2, nome='Monitor Multiparametro Denysson')
+
+            resp_os_post = self.client.post(
+                reverse('ordens:criar'),
+                {
+                    'cliente': cli1.pk,
+                    'contrato': ctr1.pk,
+                    'unidade': hosp1.pk,
+                    'tipo_atendimento': 'CORRETIVA',
+                    'prioridade': 'NORMAL',
+                    'defeito': 'Verificação em campo contrato 1',
+                },
+            )
+            self.assertEqual(resp_os_post.status_code, 302)
+            os_criada = OrdemServico.objects.order_by('-pk').first()
+            self.assertEqual(os_criada.contrato_id, ctr1.pk)
+            self.assertEqual(os_criada.unidade_id, hosp1.pk)
+            self.assertIsNotNone(os_criada.tecnico_id)
+            self.assertEqual(os_criada.tecnico.usuario_id, denyssontec.pk)
+            self.assertEqual(self.client.get(reverse('ordens:detalhe', args=[os_criada.pk])).status_code, 200)
+
+            # Contrato fora de vínculo continua bloqueado (403)
+            self.assertEqual(
+                self.client.post(
+                    reverse('ordens:criar'),
+                    {
+                        'cliente': cli_nao_autorizado.pk,
+                        'contrato': ctr_outro.pk,
+                        'unidade': ubs_nao_aut.pk,
+                        'tipo_atendimento': 'CORRETIVA',
+                        'prioridade': 'NORMAL',
+                        'defeito': 'Tentativa fora do escopo',
+                    },
+                ).status_code,
+                403,
+            )
+
+            # Vínculo restrito apenas à unidade ubs3 não libera ubs3_extra no contrato 3
+            ubs3_extra = Unidade.objects.create(cliente=cli3, nome='UBS Gama Restrita', tipo='UBS')
+            g.ContratoUnidade.objects.create(contrato=ctr3, unidade=ubs3_extra)
+            v3 = conceder_vinculo_contrato(
+                self.admin,
+                usuario_id=denyssontec.pk,
+                contrato_id=ctr3.pk,
+                papel='TECNICO',
+                unidades_ids=[ubs3.pk],
+                todas_unidades=False,
+            )
+            self.assertEqual(
+                self.client.post(
+                    reverse('ordens:criar'),
+                    {
+                        'cliente': cli3.pk,
+                        'contrato': ctr3.pk,
+                        'unidade': ubs3_extra.pk,
+                        'tipo_atendimento': 'CORRETIVA',
+                        'prioridade': 'NORMAL',
+                        'defeito': 'Unidade não marcada no vínculo',
+                    },
+                ).status_code,
+                403,
+            )
+
+            # Cross-tenant da Org B usando sessão de DENYSSONTEC continua 403
+            self.assertEqual(
+                self.client.post(
+                    reverse('equipamentos:equipamento_create'),
+                    {'cliente': cliente_b.pk, 'unidade': ubs_b.pk, 'nome': 'Cross Tenant'},
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    reverse('ordens:criar'),
+                    {'cliente': cliente_b.pk, 'unidade': ubs_b.pk, 'equipamento': eq_b.pk, 'defeito': 'Cross'},
+                ).status_code,
+                403,
+            )
+
+            # 2) Revogando vínculo contratual de técnico sem OS/preventiva -> bloqueado com 403
+            denys_rev = self.user('DENYSSONTEC-REV', self.a, 'TECNICO')
+            v_rev = conceder_vinculo_contrato(
+                self.admin, usuario_id=denys_rev.pk, contrato_id=ctr1.pk, papel='TECNICO', todas_unidades=True
+            )
+            self.client.force_login(denys_rev)
+            self.assertEqual(self.client.get(reverse('ordens:criar')).status_code, 200)
+            self.assertEqual(self.client.get(reverse('equipamentos:equipamento_create')).status_code, 200)
+            revogar_vinculo_contrato(self.admin, v_rev.pk, motivo='Teste revogação')
+            self.assertEqual(self.client.get(reverse('ordens:criar')).status_code, 403)
+            self.assertEqual(self.client.get(reverse('equipamentos:equipamento_create')).status_code, 403)
+
+            self.client.force_login(self.tec_sem_escopo)
+            self.assertEqual(self.client.get(reverse('ordens:criar')).status_code, 403)
+            self.assertEqual(self.client.get(reverse('equipamentos:equipamento_create')).status_code, 403)
+
+            # 3) Usuário técnico da outra organização (Org B) nunca acessa rotas/recursos de TECNOLMED (Org A)
+            self.client.force_login(tech_org_b)
+            sess = self.client.session
+            sess['organization_id'] = self.a.pk
+            sess.save()
+            self.assertEqual(
+                self.client.post(
+                    reverse('ordens:criar'),
+                    {'cliente': cli1.pk, 'contrato': ctr1.pk, 'unidade': hosp1.pk, 'defeito': 'Invasão Org A'},
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.post(
+                    reverse('equipamentos:equipamento_create'),
+                    {'cliente': cli1.pk, 'unidade': hosp1.pk, 'categoria': self.categoria.pk, 'nome': 'Invasão Org A'},
+                ).status_code,
+                403,
+            )
+            self.assertEqual(self.client.get(reverse('clientes:cliente_detail', args=[cli1.pk])).status_code, 404)
+
+            # Técnico sem vínculo em nenhuma outra org não consegue selecionar Org B
+            self.client.force_login(self.tec_sem_escopo)
+            self.assertEqual(
+                self.client.post(
+                    reverse('platform_core:select_organization'),
+                    {'organization': str(self.b.public_id)},
+                ).status_code,
+                404,
+            )
