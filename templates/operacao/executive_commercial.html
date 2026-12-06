@@ -163,11 +163,26 @@
               <span class="small fw-bold text-warning text-uppercase"><i class="bi bi-wrench-adjustable-circle me-1"></i> 3. Serviços & Manutenção</span>
               <span class="badge bg-warning-subtle text-warning">{{ data.segmentacao.servicos.percent }}%</span>
             </div>
-            <div class="h3 font-bold text-white mb-2">
-              R$ {{ data.segmentacao.servicos.total|floatformat:2 }}
+            <div class="row g-2 mb-2">
+              <div class="col">
+                <div class="small text-secondary">Faturado</div>
+                <div class="h4 text-white mb-0">R$ {{ data.segmentacao.servicos.total|floatformat:2 }}</div>
+              </div>
+              {% if data.financeiro %}
+              <div class="col">
+                <div class="small text-secondary">Recebido em conta</div>
+                <div class="h4 text-white mb-0">R$ {{ data.segmentacao.servicos.recebido|floatformat:2 }}</div>
+              </div>
+              {% endif %}
             </div>
+            {% if data.segmentacao.servicos.baixas_sem_conta_2026 %}
+            <p class="small text-secondary mb-2">
+              Baixas de 2026 sem conta
+              <strong class="text-light">R$ {{ data.segmentacao.servicos.baixas_sem_conta_2026|floatformat:2 }}</strong>
+            </p>
+            {% endif %}
             <div class="row g-2 small text-secondary pt-2 border-top" style="border-color: rgba(255,255,255,0.06) !important;">
-              <div class="col-6">OS / NFS-e ext.: <strong class="text-light">{{ data.segmentacao.servicos.qtd }}</strong>{% if data.segmentacao.servicos.nfse_externas_qtd %} <span class="text-info">({{ data.segmentacao.servicos.nfse_externas_qtd }} NFS-e ext.)</span>{% endif %}</div>
+              <div class="col-6">NFS-e: <strong class="text-light">{{ data.segmentacao.servicos.qtd }}</strong>{% if data.segmentacao.servicos.nfse_externas_qtd %} <span class="text-info">({{ data.segmentacao.servicos.nfse_externas_qtd }} NFS-e ext.)</span>{% endif %}</div>
               <div class="col-6 text-end">Ticket médio: <strong class="text-light">R$ {{ data.segmentacao.servicos.ticket|floatformat:2 }}</strong></div>
               <div class="col-6">Custo peças OS: <strong class="text-light">R$ {{ data.segmentacao.servicos.custo|floatformat:2 }}</strong></div>
               <div class="col-6 text-end"><a href="/ordens/" class="text-warning text-decoration-none">Ver OS →</a></div>
@@ -329,6 +344,49 @@
       </div>
     </div>
   </div>
+
+  {% if data.financeiro %}
+  <section class="card shadow-sm mb-4">
+    <div class="card-body">
+      <h2 class="h5">Faturamento e recebimentos</h2>
+      <p class="mb-2">
+        Faturamento bruto do DRE <strong>R$ {{ data.dre.faturamento_bruto|floatformat:2 }}</strong>
+        · Recebido em conta no período <strong>R$ {{ data.financeiro.recebido_em_conta|floatformat:2 }}</strong>
+      </p>
+      <p class="small text-secondary">
+        Os títulos aparecem pela competência ou pela data de emissão quando não há competência.
+        Os recebimentos em conta seguem a data do crédito. As baixas sem conta seguem a data registrada no Financeiro.
+        O saldo em aberto é o saldo atual dos títulos que vencem no mês.
+      </p>
+      <div class="table-responsive">
+        <table class="table align-middle mb-0">
+          <thead>
+            <tr>
+              <th scope="col">Mês</th>
+              <th scope="col" class="text-end">Títulos lançados</th>
+              <th scope="col" class="text-end">Recebido em conta</th>
+              <th scope="col" class="text-end">Baixas sem conta</th>
+              <th scope="col" class="text-end">Saldo em aberto</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in data.financeiro.comparativo_receitas %}
+            <tr>
+              <th scope="row">{{ row.mes }}</th>
+              <td class="text-end">R$ {{ row.emitido|floatformat:2 }}</td>
+              <td class="text-end">R$ {{ row.recebido_em_conta|floatformat:2 }}</td>
+              <td class="text-end">R$ {{ row.baixas_sem_conta|floatformat:2 }}</td>
+              <td class="text-end">R$ {{ row.em_aberto|floatformat:2 }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="5">Nenhum lançamento ou recebimento no período.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+  {% endif %}
 
   <!-- Secondary Metrics: Operational & Official Financial -->
   <div class="row g-3 mb-4">

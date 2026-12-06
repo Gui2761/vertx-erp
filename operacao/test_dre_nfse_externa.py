@@ -54,6 +54,33 @@ class DreNfseExternaTests(Block2Fixtures, TestCase):
                 valor=Decimal('191868.74'),
             )
 
+    def test_dre_mostra_nota_credito_em_conta_e_baixa_historica(self):
+        with tenant_context(self.a):
+            title = self.titulo_aracaju
+            gs.vincular_nfse_externa(self.admin, title.pk, {
+                'numero': '2026000100',
+                'data_emissao': datetime.date(2026, 10, 12),
+                'competencia': self.comp_out,
+                'valor_bruto': title.valor,
+                'municipio': 'Aracaju/SE',
+            })
+            bank = m.ContaBancaria.objects.create(nome='Banco DRE')
+            date = datetime.date(2026, 11, 10)
+            ops.pagar(self.admin, title.pk, Decimal('1500.00'), date, account_id=bank.pk)
+            ops.pagar(self.admin, title.pk, Decimal('500.00'), date, observation='Migração')
+
+            data = executive.indicators(self.admin, self.comp_out, date)
+            services = data['segmentacao']['servicos']
+            self.assertEqual(services['total'], Decimal('3211.11'))
+            self.assertEqual(services['recebido'], Decimal('1500.00'))
+            self.assertEqual(services['baixas_sem_conta_2026'], Decimal('500.00'))
+            self.assertEqual(data['financeiro']['comparativo_receitas'], [
+                {'mes': '2026-10', 'emitido': Decimal('3211.11'), 'recebido_em_conta': 0,
+                 'baixas_sem_conta': 0, 'em_aberto': 0},
+                {'mes': '2026-11', 'emitido': 0, 'recebido_em_conta': Decimal('1500.00'),
+                 'baixas_sem_conta': Decimal('500.00'), 'em_aberto': Decimal('1211.11')},
+            ])
+
     def test_aracaju_nfse_externa_compoe_dre_outubro_sem_baixar_titulo_e_carira_fica_fora(self):
         with tenant_context(self.a):
             self.client.force_login(self.users['FINANCEIRO'])
@@ -243,10 +270,10 @@ class DreNfseExternaTests(Block2Fixtures, TestCase):
                 },
             )
 
-            # Total esperado em 10/2026 = 3.000,00 (parcelas, 1x) + 1.500,00 (OS faturada, 1x) = 4.500,00!
-            # (doc_auth não entra no cálculo legado sem OS, e tentativa externa do mesmo doc_auth/root foi deduplicada)
+            # Cada nota é faturada uma vez, inclusive a NFS-e interna autorizada.
             ind_out = executive.indicators(self.admin, datetime.date(2026, 10, 1), datetime.date(2026, 10, 31))
-            self.assertEqual(ind_out['segmentacao']['servicos']['total'], Decimal('4500.00'))
+            self.assertEqual(ind_out['segmentacao']['servicos']['total'], Decimal('5000.00'))
+            self.assertEqual(ind_out['segmentacao']['servicos']['recebido'], Decimal('0'))
 
             # Isolamento multi-tenant e bloqueio de perfil técnico
             with tenant_context(self.b):
