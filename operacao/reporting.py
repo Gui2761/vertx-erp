@@ -1,6 +1,7 @@
 """Relatórios ampliados reutilizando filtros, permissões e exportadores do ERP."""
 from decimal import Decimal
 from django.db.models import Sum, Q, F
+from django.db.models.functions import Coalesce, TruncMonth
 from django.utils import timezone
 from gestao import models as g
 from gestao.permissions import allowed
@@ -111,6 +112,39 @@ def financial_dashboard(start, end, filters=None):
     for entry in legacy:
         add(entry.data_liquidacao,'realizado',entry.tipo,entry.valor)
     result['fluxo'] = [dict(months[key], realizado_resultado=months[key]['realizado_RECEBER'] - months[key]['realizado_PAGAR']) for key in sorted(months)]
+    # Original titles remain the source of principal after a renegotiation.
+    # Installments and their receipts still appear in the cash and balance columns.
+    root_ids = qs.filter(origem_raiz__isnull=False).values('origem_raiz_id')
+    issued = g.Lancamento.objects.filter(tipo='RECEBER', origem_raiz__isnull=True).filter(
+        Q(pk__in=qs.values('pk')) | Q(pk__in=root_ids),
+    ).annotate(
+        reference_date=Coalesce('competencia', 'data_emissao'),
+    ).filter(reference_date__range=(start, end)).order_by().annotate(
+        month=TruncMonth('reference_date'),
+    ).values('month').annotate(total=Sum('valor'))
+    for row in issued:
+        month = row['month'].strftime('%Y-%m')
+        entry = months.setdefault(month, {
+            'mes': month, 'previsto_RECEBER': g.ZERO, 'realizado_RECEBER': g.ZERO,
+        })
+        entry['titulos_emitidos'] = row['total']
+    bank_receipts = {}
+    for payment in payments:
+        if payment.lancamento.tipo == 'RECEBER' and payment.conta_id:
+            key = payment.data.strftime('%Y-%m')
+            bank_receipts[key] = bank_receipts.get(key, g.ZERO) + payment.valor
+    result['comparativo_receitas'] = [
+        {
+            'mes': key,
+            'emitido': row.get('titulos_emitidos', g.ZERO),
+            'recebido_em_conta': bank_receipts.get(key, g.ZERO),
+            'baixas_sem_conta': row['realizado_RECEBER'] - bank_receipts.get(key, g.ZERO),
+            'em_aberto': row['previsto_RECEBER'],
+        }
+        for key, row in sorted(months.items())
+        if row.get('titulos_emitidos') or row['realizado_RECEBER'] or row['previsto_RECEBER']
+    ]
+    result['recebido_em_conta'] = sum(bank_receipts.values(), g.ZERO)
     forecasts = {}
     for horizon in (7, 30, 90):
         limit = today + timezone.timedelta(days=horizon)
