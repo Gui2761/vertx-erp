@@ -128,7 +128,7 @@ def report_data(user, key, data):
             date = 'conclusao__date'
         qs = filter_query(qs, data, {'cliente': 'cliente', 'unidade': 'unidade', 'tecnico': 'tecnico', 'equipamento': 'equipamento', 'status': 'status'}, date)
         order = {'os_status': 'status', 'os_tecnico': 'tecnico__nome', 'os_cliente': 'cliente__nome_razao_social'}.get(key, '-abertura')
-        return ['OS', 'Cliente', 'Unidade', 'Equipamento', 'Técnico', 'Status', 'Abertura', 'Conclusão'], [[x.numero, str(x.cliente), str(x.unidade or ''), x.equipamento.nome, x.tecnico.nome if x.tecnico_id else 'Não atribuído', x.get_status_display(), timezone.localtime(x.abertura).strftime('%d/%m/%Y'), timezone.localtime(x.conclusao).strftime('%d/%m/%Y') if x.conclusao else ''] for x in qs.order_by(order, 'pk')]
+        return ['OS', 'Cliente', 'Unidade', 'Equipamento', 'Técnico', 'Status', 'Abertura', 'Conclusão'], [[x.numero, str(x.cliente), str(x.unidade or ''), x.equipamento.nome if x.equipamento_id else 'Sem equipamento', x.tecnico.nome if x.tecnico_id else 'Não atribuído', x.get_status_display(), timezone.localtime(x.abertura).strftime('%d/%m/%Y'), timezone.localtime(x.conclusao).strftime('%d/%m/%Y') if x.conclusao else ''] for x in qs.order_by(order, 'pk')]
     if key.startswith('equipamentos_'):
         qs = filter_query(Equipamento.objects.select_related('cliente', 'unidade'), data, {'cliente': 'cliente', 'unidade': 'unidade', 'equipamento': 'pk', 'status': 'situacao_operacional'}, 'criado_em__date')
         fixed = {'equipamentos_restricao': 'RESTRICAO', 'equipamentos_inoperantes': 'INOPERANTE'}.get(key)
