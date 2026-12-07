@@ -1,0 +1,34 @@
+{% load l10n %}
+<section class="my-4" aria-labelledby="ponto-justificativas-titulo">
+  <h2 class="h4" id="ponto-justificativas-titulo">Justificativas de ponto</h2>
+  <form method="get" class="d-flex flex-wrap align-items-end gap-2 mb-3">
+    <div>
+      <label for="dia-justificativas" class="form-label">Data da marcação</label>
+      <input type="date" name="dia" id="dia-justificativas" class="form-control" value="{{ dia_justificativas|date:'Y-m-d' }}">
+    </div>
+    <button class="btn btn-outline-primary" type="submit">Filtrar</button>
+    {% if dia_justificativas %}<a href="{% url 'operacao:ponto_adjustments' %}" class="btn btn-link">Limpar</a>{% endif %}
+  </form>
+  {% for row in justificativas %}
+  <article class="card card-body my-3">
+    <h3 class="h5">{{ row.marcacao.funcionario }} · {{ row.marcacao.get_tipo_display }}</h3>
+    <p class="mb-2">Previsto: {{ row.previsto_em|date:"d/m/Y H:i" }} · Registrado: {{ row.marcacao.data_hora|date:"d/m/Y H:i" }}</p>
+    <p>{{ row.motivo|linebreaksbr }}</p>
+    {% if row.analisado_em %}
+    <p class="mb-0"><strong>Analisado em {{ row.analisado_em|date:"d/m/Y H:i" }} por {{ row.analisado_por }}</strong></p>
+    <p>{{ row.parecer|linebreaksbr }}</p>
+    {% else %}
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="revisar_justificativa">
+      <input type="hidden" name="justificativa" value="{{ row.pk|unlocalize }}">
+      <label for="parecer-ponto-{{ row.pk|unlocalize }}" class="form-label">Parecer administrativo</label>
+      <textarea id="parecer-ponto-{{ row.pk|unlocalize }}" class="form-control mb-2" name="parecer" maxlength="2000" rows="2" required></textarea>
+      <button type="submit" class="btn btn-outline-primary">Registrar análise</button>
+    </form>
+    {% endif %}
+  </article>
+  {% empty %}
+  <p class="text-muted">Nenhuma justificativa disponível.</p>
+  {% endfor %}
+</section>
