@@ -5,6 +5,7 @@ app_name = 'ordens'
 urlpatterns = [
     path('', views.lista, name='lista'),
     path('nova/', views.criar, name='criar'),
+    path('nova/cliente/', views.cliente_basico, name='cliente_basico'),
     path('api/equipamento-rapido/', views.equipamento_rapido, name='equipamento_rapido'),
     path('<int:pk>/', views.detalhe, name='detalhe'),
     path('<int:pk>/regularizar-vinculo/', views.regularizar_vinculo, name='regularizar_vinculo'),
