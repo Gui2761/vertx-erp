@@ -93,6 +93,19 @@ def resolve_field_technician_profile(user, *, create_if_missing: bool = False):
     )
 
 
+def pode_cadastrar_cliente_em_campo(user):
+    from platform_core.feature_flags import feature_enabled
+
+    org = current_organization()
+    return bool(
+        org
+        and effective_role(user) == 'TECNICO'
+        and has_erp_access(user, org, code='assistencia')
+        and not has_disabled_technician_profile(user)
+        and feature_enabled('os_cliente_basico_tecnico', user=user, organization=org)
+    )
+
+
 def technician_scope(user):
     """Escopo estrito do técnico: clientes, contratos, unidades e equipamentos sob sua atuação."""
     empty = {'client_ids': set(), 'contract_ids': set(), 'unit_ids': set(), 'equipment_ids': set()}
@@ -136,6 +149,7 @@ def technician_scope(user):
         | {cid for cid in agenda_qs.values_list('contrato__cliente_id', flat=True) if cid}
         | set(Contrato.objects.filter(pk__in=contract_ids, organization=org).values_list('cliente_id', flat=True))
         | binding_client_ids
+        | _created_ids_by_user(user, 'clientes.Cliente')
     )
     unit_ids = (
         {uid for uid in os_qs.values_list('unidade_id', flat=True) if uid}
