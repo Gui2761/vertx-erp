@@ -96,6 +96,8 @@ def autorizar(user, ordem=None, administrativo=False):
         return
     if not administrativo and user.is_authenticated and user.is_active and user.is_tecnico and ordem and ((ordem.tecnico_id and ordem.tecnico.usuario_id == user.pk) or ordem.auxiliares.filter(usuario=user, ativo=True).exists()):
         from operacao.contract_workday import check
+        from operacao.field_travel import conferir_unidade
+        conferir_unidade(user, ordem)
         check(user, ordem)
         return
     raise PermissionDenied('Você não tem autorização para esta OS.')
@@ -112,6 +114,8 @@ def visiveis(user, destinos=False):
         if destinos:
             return rows
         from operacao.contract_workday import blocked
+        from operacao.field_travel import filtrar_ordens
+        rows = filtrar_ordens(user, rows)
         return rows.exclude(pk__in=[row.pk for row in rows if blocked(user, row)])
     return qs.none()
 
@@ -273,6 +277,8 @@ def criar(user, form):
     ordem = form.save(commit=False)
     aux_list = list(form.cleaned_data.get('auxiliares', []))
     if is_tech:
+        from operacao.field_travel import conferir_unidade, vincular_destino
+        conferir_unidade(user, ordem)
         autorizar_cliente_unidade_tecnico(
             user,
             cliente_id=ordem.cliente_id,
@@ -294,6 +300,8 @@ def criar(user, form):
             ordem.prazo = timezone.now() + timezone.timedelta(hours=ordem.contrato.sla_horas)
     validate_conflicts(user, ordem, auxiliary_ids=[tech.pk for tech in aux_list])
     ordem.save()
+    if is_tech:
+        vincular_destino(user, ordem)
     if aux_list or not is_tech:
         salvar_equipe(user, ordem, aux_list)
     aplicar_modelo_checklist(ordem)
@@ -440,6 +448,8 @@ def iniciar(user, pk, data, *, origem='WEB', observacoes=''):
         raise ValidationError('Somente uma OS em aberto ou pendente pode iniciar/retomar atendimento.')
     if not ordem.tecnico_id:
         raise ValidationError('Atribua um técnico antes de iniciar o atendimento.')
+    from operacao.field_travel import vincular_destino
+    vincular_destino(user, ordem, iniciar_atendimento=True)
     old = ordem.status
     old_atividade = ordem.status_atividade
     if not ordem.inicio:
