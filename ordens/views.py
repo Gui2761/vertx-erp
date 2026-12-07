@@ -75,6 +75,8 @@ def lista(request):
         qs = filtrar_os_aguardando_pecas(qs)
     if request.GET.get('atrasadas') == '1':
         qs = qs.filter(prazo__lt=timezone.now()).exclude(status__in=['FINALIZADA', 'APROVADA', 'FATURADA', 'CANCELADA'])
+    from operacao.field_travel import estado
+    deslocamento = estado(request.user)
     page = Paginator(qs, 20).get_page(request.GET.get('page'))
     role = effective_role(request.user) if 'effective_role' in dir() else None
     from platform_core.access import effective_role as _eff_role
@@ -88,6 +90,7 @@ def lista(request):
     return render(request, 'ordens/lista.html', {
         'ordens': page,
         'page_obj': page,
+        'deslocamento_ubs': deslocamento,
         'gestor': is_gestor,
         'can_create_os': can_create_os,
         'status_choices': Status.choices,
@@ -282,7 +285,12 @@ def criar(request):
             form.add_error(None, exc)
         else:
             return redirect('ordens:detalhe', pk=ordem.pk)
-    return render(request, 'ordens/form.html', {'form': form, 'titulo': 'Nova Ordem de Serviço', 'cadastro_basico': cadastro_basico, **_form_context_extras(request.user)})
+    from operacao.field_travel import estado
+
+    return render(request, 'ordens/form.html', {
+        'form': form, 'titulo': 'Nova Ordem de Serviço', 'cadastro_basico': cadastro_basico,
+        'deslocamento_ubs': estado(request.user), **_form_context_extras(request.user),
+    })
 
 
 @login_required
