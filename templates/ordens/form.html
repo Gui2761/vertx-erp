@@ -10,6 +10,10 @@
     <a class="btn btn-outline-secondary btn-sm" href="{% if ordem %}{% url 'ordens:detalhe' ordem.pk %}{% else %}{% url 'ordens:lista' %}{% endif %}">Voltar</a>
   </div>
 
+  {% if cadastro_basico %}
+  <p><a class="btn btn-outline-primary" href="{% url 'ordens:cliente_basico' %}">Cadastrar cliente com CNPJ</a></p>
+  {% endif %}
+
   <form method="post" enctype="multipart/form-data" id="os-form-principal" class="card card-body shadow-sm">
     {% csrf_token %}
     {{ form.non_field_errors }}

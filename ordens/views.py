@@ -80,7 +80,11 @@ def lista(request):
     from platform_core.access import effective_role as _eff_role
     from operacao.technician_access import technician_scope as _tech_scope
     is_gestor = services.gestor(request.user)
-    can_create_os = is_gestor or (_eff_role(request.user) == 'TECNICO' and bool(_tech_scope(request.user)['client_ids']))
+    from operacao.technician_access import pode_cadastrar_cliente_em_campo
+    can_create_os = is_gestor or (
+        _eff_role(request.user) == 'TECNICO'
+        and (bool(_tech_scope(request.user)['client_ids']) or pode_cadastrar_cliente_em_campo(request.user))
+    )
     return render(request, 'ordens/lista.html', {
         'ordens': page,
         'page_obj': page,
@@ -153,6 +157,43 @@ def _form_context_extras(user):
 
 @login_required
 @require_http_methods(['GET', 'POST'])
+def cliente_basico(request):
+    from urllib.parse import urlencode
+
+    from clientes.models import Cliente
+    from django.urls import reverse
+    from operacao.technician_access import pode_cadastrar_cliente_em_campo, technician_scope
+    from platform_core.audit import record_write
+    from platform_core.validators import formatted_cnpj
+    from .forms import ClienteBasicoOSForm
+
+    if not pode_cadastrar_cliente_em_campo(request.user):
+        raise PermissionDenied('Cadastro rápido de cliente indisponível para este técnico.')
+
+    form = ClienteBasicoOSForm(request.POST if request.method == 'POST' else None)
+    if request.method == 'POST' and form.is_valid():
+        cnpj = form.cleaned_data['cnpj']
+        with transaction.atomic():
+            existentes = list(Cliente.objects.filter(cpf_cnpj__in={cnpj, formatted_cnpj(cnpj)})[:2])
+            if existentes:
+                cliente = existentes[0]
+                criado = False
+            else:
+                cliente, criado = Cliente.objects.get_or_create(
+                    cpf_cnpj=cnpj, defaults={'nome_fantasia': form.cleaned_data['nome_fantasia']}
+                )
+            if criado:
+                record_write(request, cliente, {})
+            elif len(existentes) > 1 or not cliente.ativo or cliente.pk not in technician_scope(request.user)['client_ids']:
+                form.add_error('cnpj', 'CNPJ já cadastrado. Solicite à administração a liberação do cliente para o atendimento.')
+                return render(request, 'ordens/cliente_basico.html', {'form': form}, status=400)
+        return redirect(reverse('ordens:criar') + '?' + urlencode({'cliente': cliente.pk}))
+
+    return render(request, 'ordens/cliente_basico.html', {'form': form}, status=400 if request.method == 'POST' else 200)
+
+
+@login_required
+@require_http_methods(['GET', 'POST'])
 def criar(request):
     from contas.models import Tecnico
     from clientes.models import Cliente
@@ -163,6 +204,7 @@ def criar(request):
         autorizar_cliente_unidade_tecnico,
         has_disabled_technician_profile,
         resolve_field_technician_profile,
+        pode_cadastrar_cliente_em_campo,
         scoped_records,
         technician_scope,
     )
@@ -175,6 +217,7 @@ def criar(request):
         raise PermissionDenied('Você não tem autorização para abrir Ordem de Serviço.')
 
     tech_profile = None
+    cadastro_basico = not is_gestor and pode_cadastrar_cliente_em_campo(request.user)
     initial = {}
     for key in ('cliente', 'unidade', 'contrato', 'equipamento'):
         val = (request.GET.get(key) or '').strip()
@@ -187,7 +230,7 @@ def criar(request):
 
     if not is_gestor:
         scope = technician_scope(request.user)
-        if not scope['client_ids'] or has_disabled_technician_profile(request.user):
+        if has_disabled_technician_profile(request.user) or (not scope['client_ids'] and not cadastro_basico):
             raise PermissionDenied('Técnico sem cliente ou contrato autorizado para abrir OS em campo.')
         tech_profile = resolve_field_technician_profile(request.user, create_if_missing=False)
         if tech_profile:
@@ -239,7 +282,7 @@ def criar(request):
             form.add_error(None, exc)
         else:
             return redirect('ordens:detalhe', pk=ordem.pk)
-    return render(request, 'ordens/form.html', {'form': form, 'titulo': 'Nova Ordem de Serviço', **_form_context_extras(request.user)})
+    return render(request, 'ordens/form.html', {'form': form, 'titulo': 'Nova Ordem de Serviço', 'cadastro_basico': cadastro_basico, **_form_context_extras(request.user)})
 
 
 @login_required

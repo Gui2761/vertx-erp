@@ -79,7 +79,58 @@ class PwaTecnicoCampoTests(Block2Fixtures, TestCase):
 
             # Técnico sem vínculo nenhum
             self.tec_sem_escopo = self.user('tec-sem-escopo', self.a, 'TECNICO')
-            Tecnico.objects.create(nome='Sem Escopo', usuario=self.tec_sem_escopo, ativo=True)
+            self.tecnico_novo = Tecnico.objects.create(nome='Sem Escopo', usuario=self.tec_sem_escopo, ativo=True)
+
+    def test_tecnico_sem_escopo_cadastra_cliente_basico_e_abre_os(self):
+        from platform_core.models import ERPProductModule, FeatureFlag
+
+        ERPProductModule.objects.get_or_create(
+            erp=self.erp, code='assistencia', defaults={'name': 'Assistencia'},
+        )
+        flag = FeatureFlag.objects.create(
+            chave='os_cliente_basico_tecnico', nome='Cliente basico para OS',
+        )
+        flag.empresas_incluidas.add(self.a)
+        self.client.force_login(self.tec_sem_escopo)
+        cadastro_url = reverse('ordens:cliente_basico')
+        os_url = reverse('ordens:criar')
+        self.assertContains(self.client.get(os_url), cadastro_url)
+        with tenant_context(self.a):
+            self.cliente_bloqueado.cpf_cnpj = '45.723.174/0001-10'
+            self.cliente_bloqueado.save(update_fields=['cpf_cnpj'])
+        recusado = self.client.post(cadastro_url, {'cnpj': '45723174000110', 'nome_fantasia': 'Teste'})
+        self.assertContains(recusado, 'CNPJ já cadastrado', status_code=400)
+        invalido = self.client.post(cadastro_url, {'cnpj': '---', 'nome_fantasia': 'Teste'})
+        self.assertEqual(invalido.status_code, 400)
+        cadastro = self.client.post(cadastro_url, {'cnpj': '39.966.868/0001-86', 'nome_fantasia': 'Cliente Campo'})
+        self.assertEqual(cadastro.status_code, 302, cadastro.content[:250])
+        with tenant_context(self.a):
+            cliente = Cliente.objects.get(cpf_cnpj='39966868000186')
+            self.assertEqual(cliente.nome_fantasia, 'Cliente Campo')
+            self.assertEqual(cliente.nome_razao_social, '')
+            self.assertIn('nome_razao_social', dict(cliente.campos_fiscais_nfse_pendentes()))
+
+        self.assertContains(self.client.get(cadastro.url), 'Cliente Campo')
+        cadastro_equipamento = self.client.post(reverse('ordens:equipamento_rapido'), {
+            'cliente_id': cliente.pk, 'nome': 'Equipamento em campo', 'categoria_id': self.categoria.pk,
+        })
+        self.assertEqual(cadastro_equipamento.status_code, 200)
+        equipamento_id = cadastro_equipamento.json()['equipamento']['id']
+        response = self.client.post(os_url, {
+            'cliente': cliente.pk,
+            'equipamento': equipamento_id,
+            'tecnico': self.tecnico_novo.pk,
+            'tipo_atendimento': 'CORRETIVA',
+            'prioridade': 'ALTA',
+            'defeito': 'Atendimento em campo',
+        })
+        self.assertEqual(response.status_code, 302, getattr(response.context['form'], 'errors', None) if response.context else None)
+        with tenant_context(self.a):
+            self.assertTrue(OrdemServico.objects.filter(
+                cliente=cliente, equipamento_id=equipamento_id, tecnico=self.tecnico_novo,
+            ).exists())
+        self.client.force_login(self.alex)
+        self.assertNotContains(self.client.get(os_url), 'Cliente Campo')
 
     def test_pwa_tecnico_botoes_cadastros_qr_e_os_em_campo_preservando_escopo(self):
         with tenant_context(self.a):

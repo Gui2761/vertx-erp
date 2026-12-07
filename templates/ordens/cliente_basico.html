@@ -1,0 +1,16 @@
+{% extends 'base.html' %}
+{% block title %}Cadastro rápido de cliente{% endblock %}
+{% block content %}
+<main class="container py-3" style="max-width: 42rem;">
+  <h1 class="h3">Cadastro rápido de cliente</h1>
+  <p>Informe o CNPJ e o nome fantasia para continuar a abertura da OS. A administração completa os dados fiscais.</p>
+  <form method="post" class="card card-body">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <div class="d-flex flex-wrap gap-2">
+      <button type="submit" class="btn btn-primary">Salvar e voltar à OS</button>
+      <a class="btn btn-outline-secondary" href="{% url 'ordens:criar' %}">Cancelar</a>
+    </div>
+  </form>
+</main>
+{% endblock %}

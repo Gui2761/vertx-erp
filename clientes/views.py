@@ -31,7 +31,7 @@ class ClienteListView(LoginRequiredMixin, generic.ListView):
         qs = scoped_records(self.request.user, qs, 'cliente')
         busca = self.request.GET.get("q")
         if busca:
-            qs = qs.filter(nome_razao_social__icontains=busca) | qs.filter(cpf_cnpj__icontains=busca)
+            qs = qs.filter(nome_razao_social__icontains=busca) | qs.filter(nome_fantasia__icontains=busca) | qs.filter(cpf_cnpj__icontains=busca)
         situacao = self.request.GET.get("situacao")
         if situacao == "ativos":
             qs = qs.filter(ativo=True)

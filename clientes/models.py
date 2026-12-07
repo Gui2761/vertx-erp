@@ -63,7 +63,7 @@ class Cliente(OrganizationOwned):
         constraints = [models.UniqueConstraint(fields=['organization', 'cpf_cnpj'], name='cliente_documento_por_org')]
 
     def __str__(self):
-        return self.nome_razao_social
+        return self.nome_razao_social or self.nome_fantasia
 
     def campos_fiscais_nfse_pendentes(self):
         """Retorna lista de (campo, rotulo) pendentes para emissão fiscal de NFS-e."""
