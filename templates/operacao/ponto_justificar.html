@@ -1,0 +1,19 @@
+{% with registro=confirmacao_pendente %}
+<form method="post" class="card card-body my-3" aria-labelledby="motivo-ponto-titulo">
+  {% csrf_token %}
+  <h2 class="h4" id="motivo-ponto-titulo">Justificar marcação fora do horário</h2>
+  <p>Horário previsto: {{ registro.previsto|date:"d/m/Y H:i" }}. Horário da batida: {{ registro.registrado|date:"d/m/Y H:i" }}.</p>
+  <p>Envie o motivo para registrar o ponto com esse horário. A análise pode ser feita depois.</p>
+  <input type="hidden" name="action" value="marcar">
+  <input type="hidden" name="confirmacao" value="{{ registro.token }}">
+  <input type="hidden" name="tipo" value="{{ registro.tipo }}">
+  <input type="hidden" name="request_id" value="{{ registro.request_id }}">
+  <input type="hidden" name="origem" value="{{ registro.origem }}">
+  <input type="hidden" name="latitude" value="{{ registro.latitude }}">
+  <input type="hidden" name="longitude" value="{{ registro.longitude }}">
+  <input type="hidden" name="geo_consentimento" value="{{ registro.geo_consentimento }}">
+  <label for="motivo-marcacao-ponto" class="form-label">Motivo</label>
+  <textarea name="motivo" id="motivo-marcacao-ponto" class="form-control mb-3" rows="3" maxlength="2000" required></textarea>
+  <button type="submit" class="btn btn-primary align-self-start">Salvar ponto e justificativa</button>
+</form>
+{% endwith %}

@@ -10,6 +10,7 @@
     <a class="btn btn-outline-secondary btn-sm" href="{% if ordem %}{% url 'ordens:detalhe' ordem.pk %}{% else %}{% url 'ordens:lista' %}{% endif %}">Voltar</a>
   </div>
 
+  {% include 'operacao/deslocamento_ubs_acoes.html' %}
   {% if cadastro_basico %}
   <p><a class="btn btn-outline-primary" href="{% url 'ordens:cliente_basico' %}">Cadastrar cliente com CNPJ</a></p>
   {% endif %}

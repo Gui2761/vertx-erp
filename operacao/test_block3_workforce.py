@@ -19,6 +19,7 @@ class WorkforceData(Block2Fixtures):
         self.day=datetime(2026,9,28).date()
     def instant(self,hour,minute=0): return timezone.make_aware(datetime.combine(self.day,datetime.min.time()).replace(hour=hour,minute=minute))
     def marker(self,kind,hour,minute=0,key=None,**kwargs):
+        kwargs.setdefault('motivo', 'Ocorrência no teste de ponto')
         with patch('operacao.workforce.timezone.now',return_value=self.instant(hour,minute)):
             return w.mark(self.worker,kind,key or uuid.uuid4(),**kwargs)
 
@@ -57,6 +58,61 @@ class WorkforceTests(WorkforceData,TestCase):
         response=self.client.get(route)
         mirror=Page(response.content)
         self.assertEqual(next(i['value'] for i in mirror.inputs if i.get('name')=='ano' and i.get('type')=='hidden'),str(timezone.localdate().year))
+
+    def test_justifica_atraso_na_batida_e_preserva_horario_ao_analisar(self):
+        with tenant_context(self.a):
+            self.marker('ENTRADA', 8)
+            key = uuid.uuid4()
+            with self.assertRaises(w.MotivoMarcacaoObrigatorio) as challenge:
+                self.marker('SAIDA_INTERVALO', 12, 18, key, motivo='')
+            signed = challenge.exception.confirmation
+            self.assertEqual(challenge.exception.previsto, self.instant(12))
+            with self.assertRaises(ValidationError):
+                self.marker('SAIDA_INTERVALO', 12, 20, uuid.uuid4(), confirmacao=signed, motivo='Concluindo uma OS')
+            mark = self.marker('SAIDA_INTERVALO', 12, 20, key, confirmacao=signed, motivo='Concluindo uma OS')
+            self.assertEqual(mark.data_hora, self.instant(12, 18))
+            self.assertEqual(
+                self.marker('SAIDA_INTERVALO', 12, 21, key, confirmacao=signed, motivo='Concluindo uma OS').pk,
+                mark.pk,
+            )
+            occurrence = mark.justificativa
+            self.assertEqual(occurrence.previsto_em, self.instant(12))
+            self.assertEqual(occurrence.motivo, 'Concluindo uma OS')
+            self.assertIsNone(occurrence.analisado_em)
+            self.marker('RETORNO_INTERVALO', 13)
+            self.marker('SAIDA', 17, 25, motivo='Atendimento final')
+            before = w.effective_marks(self.employee)
+            w.revisar_justificativa(self.admin, occurrence.pk, 'Visto na reunião.')
+            occurrence.refresh_from_db()
+            self.assertEqual(occurrence.analisado_por, self.admin)
+            self.assertEqual(w.effective_marks(self.employee), before)
+            self.assertFalse(self.employee.solicitacoes_hora_extra.exists())
+            self.assertEqual(self.employee.marcacoes.count(), 4)
+
+    def test_tela_pede_motivo_e_administracao_analisa_depois(self):
+        from platform_core.models import ERPProductModule
+
+        ERPProductModule.objects.get_or_create(
+            erp=self.erp, code='rh_asst_basico', defaults={'name': 'RH'},
+        )
+        url = reverse('operacao:ponto_home')
+        self.client.force_login(self.worker)
+        data = {'action': 'marcar', 'tipo': 'ENTRADA', 'request_id': str(uuid.uuid4())}
+        with patch('operacao.workforce.timezone.now', return_value=self.instant(8, 15)):
+            response = self.client.post(url, data)
+        self.assertContains(response, 'Justificar marcação fora do horário')
+        data['confirmacao'] = response.context['confirmacao_pendente']['token']
+        data['motivo'] = 'Atendimento externo planejado'
+        with patch('operacao.workforce.timezone.now', return_value=self.instant(8, 17)):
+            response = self.client.post(url, data)
+        self.assertRedirects(response, url, fetch_redirect_response=False)
+        self.client.force_login(self.admin)
+        ERPProductModule.objects.get_or_create(
+            erp=self.erp, code='rh_asst_completo', defaults={'name': 'RH completo'},
+        )
+        response = self.client.get(reverse('operacao:ponto_adjustments'))
+        self.assertContains(response, 'Atendimento externo planejado')
+        self.assertContains(response, '08:15')
 
     def test_missing_journey_does_not_invent_overtime_or_absence(self):
         with tenant_context(self.a):

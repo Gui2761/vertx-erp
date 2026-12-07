@@ -114,6 +114,8 @@
   </div>
 </div>
 
+{% include 'operacao/deslocamento_ubs_acoes.html' %}
+{% include 'operacao/deslocamento_ubs_historico.html' %}
 <!-- Barra de Acesso Rápido -->
 <nav class="d-flex gap-2 overflow-auto pb-2 mb-3 text-nowrap" aria-label="Minha operação">
   <a href="{% url 'ordens:criar' %}" class="btn btn-primary btn-sm">+ Nova OS em campo</a>

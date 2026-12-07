@@ -3,12 +3,12 @@ from django import forms
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError, ObjectDoesNotExist
-from django.db import transaction, IntegrityError
+from django.db import transaction, IntegrityError, models
 from django.http import Http404, HttpResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.dateparse import parse_datetime
+from django.utils.dateparse import parse_date, parse_datetime
 from platform_core.context import current_organization
 from platform_core.modules import require_capability, has_capability
 from gestao import services as gs, reporting
@@ -71,6 +71,7 @@ def home(request):
     try: employee=w.employee_for(request.user)
     except m.Funcionario.DoesNotExist:
         return render(request,'operacao/ponto.html',{'missing':True,'back_url':reverse('platform_core:home')})
+    confirmacao_pendente = None
     if request.method=='POST':
         try:
             if request.POST.get('action')=='ajuste':
@@ -79,13 +80,21 @@ def home(request):
                 if timezone.is_naive(at): at=timezone.make_aware(at)
                 w.request_adjustment(request.user,request.POST['tipo'],at,request.POST.get('motivo',''),int(request.POST['marcacao']) if request.POST.get('marcacao') else None)
             elif request.POST.get('action')=='marcar':
-                w.mark(request.user,request.POST['tipo'],request.POST['request_id'],origin=request.POST.get('origem','WEB'),device=request.META.get('HTTP_USER_AGENT','')[:160],session=request.session.session_key or '',ip=request.META.get('REMOTE_ADDR') or None,latitude=request.POST.get('latitude') or None,longitude=request.POST.get('longitude') or None,geo_consent=request.POST.get('geo_consentimento')=='on')
+                w.mark(request.user,request.POST['tipo'],request.POST['request_id'],origin=request.POST.get('origem','WEB'),device=request.META.get('HTTP_USER_AGENT','')[:160],session=request.session.session_key or '',ip=request.META.get('REMOTE_ADDR') or None,latitude=request.POST.get('latitude') or None,longitude=request.POST.get('longitude') or None,geo_consent=request.POST.get('geo_consentimento')=='on', motivo=request.POST.get('motivo',''), confirmacao=request.POST.get('confirmacao',''))
             else: raise ValidationError('Operação inválida.')
             messages.success(request,'Registro salvo.');return redirect('operacao:seller_ponto' if request.path.startswith('/vendedor/') else 'operacao:ponto_home')
+        except w.MotivoMarcacaoObrigatorio as exc:
+            confirmacao_pendente = {
+                'token': exc.confirmation, 'previsto': exc.previsto, 'registrado': exc.registrado,
+                'tipo': request.POST.get('tipo'), 'request_id': request.POST.get('request_id'),
+                'origem': request.POST.get('origem', 'WEB'),
+                'latitude': request.POST.get('latitude', ''), 'longitude': request.POST.get('longitude', ''),
+                'geo_consentimento': request.POST.get('geo_consentimento', ''),
+            }
         except (ValidationError,ValueError,KeyError,ObjectDoesNotExist) as exc:
             messages.error(request,'; '.join(exc.messages) if isinstance(exc,ValidationError) else 'Revise os dados informados.')
     now=timezone.localdate()
-    return render(request,'operacao/ponto.html',{'employee':employee,'marks':employee.marcacoes.order_by('-data_hora')[:100],'requests':employee.solicitacoes_ponto.order_by('-criado_em')[:50],'request_id':uuid.uuid4(),'today':now,'back_url':reverse('platform_core:home')})
+    return render(request,'operacao/ponto.html',{'employee':employee,'marks':employee.marcacoes.order_by('-data_hora')[:100],'requests':employee.solicitacoes_ponto.order_by('-criado_em')[:50],'request_id':uuid.uuid4(),'confirmacao_pendente':confirmacao_pendente,'today':now,'back_url':reverse('platform_core:home')})
 
 @login_required
 def mirror(request,public_id):
@@ -113,8 +122,27 @@ def adjustments(request):
     require_capability(request.user,'ajuste_ponto')
     if request.method=='POST':
         try:
-            w.decide_adjustment(request.user,request.POST['solicitacao'],request.POST.get('decisao')=='aprovar',request.POST.get('motivo',''))
+            if request.POST.get('action') == 'revisar_justificativa':
+                w.revisar_justificativa(request.user, int(request.POST['justificativa']), request.POST.get('parecer', ''))
+            else:
+                w.decide_adjustment(request.user,request.POST['solicitacao'],request.POST.get('decisao')=='aprovar',request.POST.get('motivo',''))
             messages.success(request,'Decisão registrada.');return redirect('operacao:ponto_adjustments')
-        except m.SolicitacaoAjustePonto.DoesNotExist: raise Http404
+        except (m.SolicitacaoAjustePonto.DoesNotExist, m.JustificativaMarcacaoPonto.DoesNotExist): raise Http404
         except (ValidationError,ValueError,KeyError) as exc: messages.error(request,'; '.join(exc.messages) if isinstance(exc,ValidationError) else 'Solicitação inválida.')
-    return render(request,'operacao/ponto_adjustments.html',{'rows':m.SolicitacaoAjustePonto.objects.select_related('funcionario','marcacao').order_by('-criado_em')[:100],'back_url':reverse('operacao:rh_list',args=['funcionarios'])})
+    from .overtime import approver, managed_employees
+
+    justificativas = []
+    try:
+        dia = parse_date(request.GET.get('dia', ''))
+    except ValueError:
+        dia = None
+    if approver(request.user):
+        justificativas = m.JustificativaMarcacaoPonto.objects.filter(
+            marcacao__funcionario__in=managed_employees(request.user),
+        ).select_related('marcacao__funcionario', 'analisado_por')
+        if dia:
+            justificativas = justificativas.filter(marcacao__data_hora__date=dia)
+        justificativas = justificativas.order_by(
+            models.F('analisado_em').asc(nulls_first=True), '-marcacao__data_hora',
+        )[:100]
+    return render(request,'operacao/ponto_adjustments.html',{'justificativas':justificativas,'dia_justificativas':dia,'rows':m.SolicitacaoAjustePonto.objects.select_related('funcionario','marcacao').order_by('-criado_em')[:100],'back_url':reverse('operacao:rh_list',args=['funcionarios'])})

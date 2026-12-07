@@ -138,7 +138,7 @@ class OvertimeTests(OvertimeFixture,TestCase):
     def test_minutes_aggregate_seconds_without_rounding_periods(self):
         with tenant_context(self.a):
             for kind,at in [('ENTRADA',self.instant(12)),('SAIDA_INTERVALO',self.instant(16)+timedelta(seconds=30)),('RETORNO_INTERVALO',self.instant(17)),('SAIDA',self.instant(21)+timedelta(seconds=30))]:
-                with patch('operacao.workforce.timezone.now',return_value=at): w.mark(self.worker,kind,uuid.uuid4())
+                with patch('operacao.workforce.timezone.now',return_value=at): w.mark(self.worker,kind,uuid.uuid4(),motivo='Ocorrência no teste de ponto')
             day=self.day_row()
             self.assertEqual((day['trabalhado'],day['trabalhado_segundos'],day['extra']),(481,28860,1))
             self.assertIn('21:00:30',day['marcacoes'])
@@ -222,7 +222,7 @@ class OvertimeTests(OvertimeFixture,TestCase):
             self.journey.virada_dia=True
             self.journey.semana={'5':{'entrada':'22:00','inicio_intervalo':'01:00','fim_intervalo':'02:00','saida':'06:00'}};self.journey.save()
             for kind,at in [('ENTRADA',self.instant(22)),('SAIDA_INTERVALO',self.instant(1)+timedelta(days=1)),('RETORNO_INTERVALO',self.instant(2)+timedelta(days=1)),('SAIDA',self.instant(7)+timedelta(days=1))]:
-                with patch('operacao.workforce.timezone.now',return_value=at): w.mark(self.worker,kind,uuid.uuid4())
+                with patch('operacao.workforce.timezone.now',return_value=at): w.mark(self.worker,kind,uuid.uuid4(),motivo='Ocorrência no teste de ponto')
             self.assertEqual((self.day_row()['previsto'],self.day_row()['trabalhado'],self.day_row()['extra']),(420,480,60))
             self.request()
     def test_approval_failure_rolls_back_decision_audit_and_notifications(self):

@@ -158,6 +158,7 @@ urlpatterns = [
     path('painel-operacional/dados/', operational_panel.data, name='panel_data'),
     path('configuracoes/painel-operacional/', operational_panel.config, name='panel_config'),
     path('tecnico/', planning.tecnico, name='tecnico'),
+    path('tecnico/deslocamento/', planning.registrar_deslocamento_ubs, name='tecnico_deslocamento_ubs'),
     path('manifest.webmanifest', pwa.manifest, name='manifest'),
     path('manifest-adm.webmanifest', pwa.admin_manifest, name='admin_manifest'),
     path('manifest-pdv.webmanifest', pwa.pdv_manifest, name='pdv_manifest'),

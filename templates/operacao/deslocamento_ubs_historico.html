@@ -1,0 +1,22 @@
+{% if trechos_ubs %}
+<details class="card card-body mb-3">
+  <summary class="fw-semibold">Deslocamentos de hoje</summary>
+  <div class="table-responsive mt-2">
+    <table class="table table-sm align-middle mb-0">
+      <thead><tr>{% if is_gestor %}<th>Técnico</th>{% endif %}<th>Origem</th><th>Saída</th><th>Chegada</th><th>Tempo</th><th>OS de destino</th></tr></thead>
+      <tbody>
+        {% for trecho in trechos_ubs %}
+        <tr>
+          {% if is_gestor %}<td>{{ trecho.usuario.get_full_name|default:trecho.usuario.username }}</td>{% endif %}
+          <td>{{ trecho.unidade_origem }}</td>
+          <td>{{ trecho.saiu_em|date:"H:i" }}</td>
+          <td>{{ trecho.chegou_em|date:"H:i"|default:"Em andamento" }}</td>
+          <td>{% if trecho.chegou_em %}{{ trecho.minutos }} min{% else %}—{% endif %}</td>
+          <td>{% if trecho.ordem_destino %}{{ trecho.ordem_destino.numero }}{% else %}A vincular{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</details>
+{% endif %}

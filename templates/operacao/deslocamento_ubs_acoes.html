@@ -1,0 +1,22 @@
+{% load l10n %}
+{% if deslocamento_ubs.origem_evento %}
+<section class="card card-body mb-3" aria-label="Deslocamento entre UBS">
+  <p class="mb-2">As OS de <strong>{{ deslocamento_ubs.unidade }}</strong> continuam abertas para você. Registre a saída para atender em outra UBS.</p>
+  <form action="{% url 'operacao:tecnico_deslocamento_ubs' %}" method="post">
+    {% csrf_token %}
+    <input type="hidden" name="acao" value="sair">
+    <input type="hidden" name="origem" value="{{ deslocamento_ubs.origem_evento.pk|unlocalize }}">
+    <button class="btn btn-primary" type="submit">Iniciar deslocamento</button>
+  </form>
+</section>
+{% elif deslocamento_ubs.aberto %}
+<section class="card card-body mb-3" aria-label="Deslocamento em andamento">
+  <p class="mb-2">Em deslocamento desde {{ deslocamento_ubs.aberto.saiu_em|date:"H:i" }} · Saída de {{ deslocamento_ubs.aberto.unidade_origem }}.</p>
+  <form action="{% url 'operacao:tecnico_deslocamento_ubs' %}" method="post">
+    {% csrf_token %}
+    <input type="hidden" name="acao" value="chegar">
+    <input type="hidden" name="trecho" value="{{ deslocamento_ubs.aberto.pk|unlocalize }}">
+    <button class="btn btn-primary" type="submit">Cheguei à UBS</button>
+  </form>
+</section>
+{% endif %}

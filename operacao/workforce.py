@@ -5,7 +5,10 @@ import json
 import re
 from datetime import datetime, time, timedelta
 from decimal import Decimal
+from django.core import signing
 from django.core.exceptions import ValidationError, PermissionDenied
+from django.utils.dateparse import parse_datetime
+from platform_core.access import effective_role
 from django.db import transaction
 from django.utils import timezone
 from platform_core.modules import require_capability, has_capability
@@ -57,8 +60,39 @@ def sequence_valid(rows):
         previous=row['tipo']
     return True
 
+class MotivoMarcacaoObrigatorio(ValidationError):
+    def __init__(self, confirmation, previsto, registrado):
+        super().__init__('Informe o motivo da marcação fora do horário previsto.')
+        self.confirmation = confirmation
+        self.previsto = previsto
+        self.registrado = registrado
+
+
+_PUNCH_SALT = 'ponto.justificativa-marcacao'
+
+
+def _horario_previsto(employee, kind, at, rows):
+    from .overtime import snapshot_schedule
+
+    day = timezone.localdate(at)
+    if kind != 'ENTRADA':
+        entry = next((item for item in reversed(rows) if item['tipo'] == 'ENTRADA'), None)
+        if entry:
+            day = timezone.localdate(entry['at'])
+    reference = employee.referencias_jornada.filter(data=day).first()
+    schedule = reference.snapshot if reference else snapshot_schedule(employee, day)[0]
+    if not schedule['horarios']:
+        return None
+    start, end, begin, finish = schedule_values(schedule['horarios'], schedule['virada_dia'])
+    minute = {'ENTRADA': start, 'SAIDA_INTERVALO': begin, 'RETORNO_INTERVALO': finish, 'SAIDA': end}[kind]
+    if minute is None:
+        return None
+    return timezone.make_aware(datetime.combine(day, time.min) + timedelta(minutes=minute))
+
+
 @transaction.atomic
-def mark(user,kind,request_id,origin='WEB',device='',session='',ip=None,latitude=None,longitude=None,geo_consent=False):
+def mark(user,kind,request_id,origin='WEB',device='',session='',ip=None,latitude=None,longitude=None,geo_consent=False,
+         *, motivo='', confirmacao=''):
     employee=employee_for(user)
     employee=m.Funcionario.objects.select_for_update().get(pk=employee.pk,ativo=True)
     key=token(request_id)
@@ -73,18 +107,64 @@ def mark(user,kind,request_id,origin='WEB',device='',session='',ip=None,latitude
     if old:
         if (old.funcionario_id,old.tipo,old.origem,old.latitude,old.longitude)!=(employee.pk,kind,origin,lat,lon): raise ValidationError('Identificador já utilizado em outra marcação.')
         return old
-    now=timezone.now()
+    now = timezone.now()
+    registrado = now
+    previsto = None
+    reason = motivo.strip()
+    binding = [employee.organization_id, employee.pk, kind, str(key)]
+    if confirmacao:
+        try:
+            payload = signing.loads(confirmacao, salt=_PUNCH_SALT, max_age=900)
+            registrado = parse_datetime(payload['registrado'])
+            previsto = parse_datetime(payload['previsto'])
+            if payload['binding'] != binding or not registrado or not previsto or registrado > now:
+                raise ValueError
+        except (signing.BadSignature, KeyError, TypeError, ValueError):
+            raise ValidationError('A confirmação expirou ou mudou. Registre o ponto novamente.')
+    now = registrado
     if employee.admissao and timezone.localdate(now)<employee.admissao or employee.desligamento and timezone.localdate(now)>employee.desligamento: raise ValidationError('Funcionário fora do período de vínculo.')
     rows=effective_marks(employee)
+    if confirmacao and rows and now < rows[-1]['at']:
+        raise ValidationError('Já existe uma marcação mais recente. Registre o ponto novamente.')
     if not sequence_valid(rows+[{'tipo':kind,'at':now,'id':None}]): raise ValidationError('Sequência inválida; revise a última marcação ou solicite ajuste.')
+    if previsto is None and effective_role(user) == 'TECNICO':
+        previsto = _horario_previsto(employee, kind, now, rows)
+    fora_horario = previsto is not None and timezone.localtime(now).replace(second=0, microsecond=0) != previsto
+    if fora_horario and not 0 < len(reason) <= 2000:
+        confirmation = confirmacao or signing.dumps({
+            'binding': binding, 'registrado': now.isoformat(), 'previsto': previsto.isoformat(),
+        }, salt=_PUNCH_SALT)
+        raise MotivoMarcacaoObrigatorio(confirmation, previsto, now)
     if kind=='ENTRADA':
         from .overtime import freeze_schedule
         freeze_schedule(employee,timezone.localdate(now))
     previous=employee.marcacoes.order_by('-pk').first()
     data={'organization':employee.organization_id,'funcionario':employee.pk,'tipo':kind,'data_hora':now.isoformat(),'request_id':str(key),'origem':origin,'dispositivo':device[:160],'ip':ip,'latitude':str(lat) if lat is not None else None,'longitude':str(lon) if lon is not None else None,'hash_anterior':previous.sha256 if previous else ''}
     row=gs.write(m.MarcacaoPonto(funcionario=employee,tipo=kind,data_hora=now,request_id=key,origem=origin,dispositivo=device[:160],sessao_hash=hashlib.sha256(session.encode()).hexdigest() if session else '',ip=ip,latitude=lat,longitude=lon,geo_consentimento=bool(lat is not None),hash_anterior=data['hash_anterior'],sha256=hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()))
+    if fora_horario:
+        gs.write(m.JustificativaMarcacaoPonto(marcacao=row, previsto_em=previsto, motivo=reason))
     gs.audit(user,'PONTO_MARCADO',row,{'funcionario':employee.pk,'tipo':kind,'data_hora':now.isoformat(),'sha256':row.sha256,'com_geolocalizacao':lat is not None})
     return row
+
+@transaction.atomic
+def revisar_justificativa(user, pk, parecer):
+    from .overtime import managed_employees
+
+    row = m.JustificativaMarcacaoPonto.objects.select_for_update().get(
+        pk=pk, marcacao__funcionario__in=managed_employees(user),
+    )
+    parecer = parecer.strip()
+    if not 0 < len(parecer) <= 2000:
+        raise ValidationError('Informe o parecer da análise (até 2.000 caracteres).')
+    if row.analisado_em:
+        raise ValidationError('Esta justificativa já foi analisada.')
+    row.analisado_em = timezone.now()
+    row.analisado_por = user
+    row.parecer = parecer
+    gs.write(row)
+    gs.audit(user, 'PONTO_JUSTIFICATIVA_ANALISADA', row, {'marcacao': row.marcacao_id})
+    return row
+
 
 @transaction.atomic
 def request_adjustment(user,kind,at,reason,mark_id=None):
