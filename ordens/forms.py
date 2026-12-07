@@ -14,6 +14,18 @@ from .models import (
     TermoEquipamentoOS,
 )
 from platform_core.forms import TenantModelForm
+from platform_core.validators import normalize_cnpj, validate_cnpj
+
+
+class ClienteBasicoOSForm(forms.Form):
+    cnpj = forms.CharField(label='CNPJ', max_length=18, validators=[validate_cnpj])
+    nome_fantasia = forms.CharField(label='Nome fantasia', max_length=255)
+
+    def clean_cnpj(self):
+        cnpj = normalize_cnpj(self.cleaned_data['cnpj'])
+        if not cnpj:
+            raise forms.ValidationError('Informe o CNPJ do cliente.')
+        return cnpj
 
 
 def normalizar_foto_upload(arquivo):
