@@ -7,6 +7,7 @@
     {% if gestor or can_create_os %}<a class="btn btn-primary" href="{% url 'ordens:criar' %}">Nova OS</a>{% endif %}
   </div>
 
+  {% include 'operacao/deslocamento_ubs_acoes.html' %}
   <div data-vx-live-region="ordens-lista">
     <div class="row g-2 mb-3">
       <div class="col-6 col-md-3">
