@@ -9,7 +9,7 @@ from django.http import JsonResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_http_methods, require_POST
 from gestao.forms import FiltrosForm
 from gestao.models import Contrato
 from ordens.models import Status, OrdemServico
@@ -158,6 +158,25 @@ def schedule(request,pk):
     return render(request,'operacao/planning_form.html',{'form':form,'titulo':f'Planejar {row.numero}','back_url':reverse('operacao:calendario')},status=400 if request.method=='POST' else 200)
 
 @login_required
+@require_POST
+def registrar_deslocamento_ubs(request):
+    from . import field_travel
+
+    try:
+        if request.POST.get('acao') == 'sair':
+            field_travel.iniciar(request.user, int(request.POST.get('origem', '')))
+            messages.success(request, 'Saída registrada. Informe a chegada na outra UBS.')
+        elif request.POST.get('acao') == 'chegar':
+            field_travel.chegar(request.user, int(request.POST.get('trecho', '')))
+            messages.success(request, 'Chegada registrada.')
+        else:
+            raise ValidationError('Ação de deslocamento inválida.')
+    except (ValueError, ValidationError) as exc:
+        messages.error(request, ' '.join(exc.messages) if isinstance(exc, ValidationError) else 'Registro inválido.')
+    return redirect('operacao:tecnico')
+
+
+@login_required
 def tecnico(request):
     ps.require_planning(request.user)
     is_gestor = effective_role(request.user) in ['ADMIN', 'GESTOR']
@@ -176,7 +195,21 @@ def tecnico(request):
             except (ValueError, TypeError):
                 tecnico_selecionado = None
 
-    orders = visiveis(request.user, destinos=True).exclude(status__in=ENCERRADAS)
+    from . import field_travel
+    from .field_travel_models import DeslocamentoEntreUnidades
+
+    deslocamento = field_travel.estado(request.user)
+    orders = field_travel.filtrar_ordens(
+        request.user, visiveis(request.user, destinos=True), deslocamento,
+    ).exclude(status__in=ENCERRADAS)
+    trechos = DeslocamentoEntreUnidades.objects.none()
+    if is_gestor:
+        trechos = DeslocamentoEntreUnidades.objects.filter(saiu_em__date=today)
+        if tecnico_selecionado:
+            trechos = trechos.filter(usuario_id=tecnico_selecionado.usuario_id)
+    elif field_travel.habilitado(request.user):
+        trechos = DeslocamentoEntreUnidades.objects.filter(usuario=request.user, saiu_em__date=today)
+    trechos = trechos.select_related('usuario', 'unidade_origem', 'ordem_destino__unidade').order_by('-saiu_em')[:50]
     if tecnico_selecionado:
         from django.db.models import Q
         orders = orders.filter(Q(tecnico=tecnico_selecionado) | Q(auxiliares=tecnico_selecionado)).distinct()
@@ -226,6 +259,8 @@ def tecnico(request):
     else:
         calls = Chamado.objects.exclude(status__in=['CANCELADO', 'CONCLUIDO', 'REJEITADO_CONTRATO', 'ACEITO_FINALIZADO'])
 
+    if deslocamento.get('unidade'):
+        calls = calls.filter(unidade=deslocamento['unidade'])
     calls = calls.select_related('cliente', 'unidade', 'equipamento').order_by('agendada_para', 'pk')
 
     ongoing = [
@@ -251,6 +286,8 @@ def tecnico(request):
 
     return render(request, 'operacao/tecnico.html', {
         'groups': groups,
+        'deslocamento_ubs': deslocamento,
+        'trechos_ubs': trechos,
         'calls': calls[:20],
         'calls_count': calls.count(),
         'ongoing': ongoing,
