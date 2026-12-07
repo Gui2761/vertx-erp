@@ -364,6 +364,8 @@ def route_allowed(match):
             }  # Existing exports are scoped by the authorized OS queryset.
         return name in {'movimentar', 'planejamento'}
     if namespace == 'operacao':
+        if name == 'tecnico_deslocamento_ubs':
+            return True
         return name in {
             'tecnico', 'mobile_qr', 'contract_activity', 'calendario', 'planning_detail',
             'chamado_lista', 'chamado_detalhe', 'conhecimento_lista', 'conhecimento_detalhe',
