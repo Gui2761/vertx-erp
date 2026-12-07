@@ -91,6 +91,15 @@ class MarcacaoPonto(RegistroImutavel):
         indexes=[models.Index(fields=['organization','funcionario','data_hora'],name='ponto_func_data_idx')]
         constraints=[models.UniqueConstraint(fields=['organization','request_id'],name='ponto_request_org')]
 
+class JustificativaMarcacaoPonto(Validado):
+    marcacao = models.OneToOneField(MarcacaoPonto, on_delete=models.PROTECT, related_name='justificativa')
+    previsto_em = models.DateTimeField()
+    motivo = models.TextField(max_length=2000)
+    analisado_em = models.DateTimeField(null=True, blank=True)
+    analisado_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True)
+    parecer = models.TextField(max_length=2000, blank=True)
+
+
 class SolicitacaoAjustePonto(Validado):
     public_id=models.UUIDField(default=uuid.uuid4,unique=True,editable=False)
     funcionario=models.ForeignKey(Funcionario,on_delete=models.PROTECT,related_name='solicitacoes_ponto')
