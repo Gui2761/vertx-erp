@@ -437,6 +437,21 @@ class GestaoTests(Dados, TestCase):
                 self.assertTrue(response.content.startswith(b'%PDF-'))
         self.assertEqual(self.client.get(reverse('gestao:relatorio', args=['os_periodo']) + '?cliente=' + str(self.db['customer'].pk)).status_code, 400)
 
+    def test_relatorio_os_inclui_ordem_sem_equipamento(self):
+        from platform_core.models import ERPProductModule
+
+        for code in ('assistencia', 'relatorios_completos'):
+            ERPProductModule.objects.get_or_create(erp=self.erp, code=code, defaults={'name': code})
+        with tenant_context(self.a):
+            order = OrdemServico.objects.create(
+                cliente=self.da['customer'], defeito='Atendimento sem equipamento'
+            )
+        url = reverse('gestao:relatorio', args=['os_periodo'])
+        self.assertContains(self.client.get(url), 'Sem equipamento')
+        response = self.client.get(url, {'export': 'csv'})
+        self.assertContains(response, 'Sem equipamento')
+        self.assertContains(response, order.numero)
+
     def test_relatorios_filtram_cliente_unidade_tecnico_status_equipamento_periodo(self):
         url = reverse('gestao:relatorio', args=['os_periodo'])
         response = self.client.get(url, {'cliente': self.da['customer'].pk, 'unidade': self.da['unit'].pk, 'tecnico': self.da['tech'].pk, 'equipamento': self.da['equipment'].pk, 'status': 'ABERTA', 'inicio': timezone.localdate().isoformat(), 'fim': timezone.localdate().isoformat(), 'export': 'csv'})
