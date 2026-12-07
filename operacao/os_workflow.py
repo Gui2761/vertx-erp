@@ -474,6 +474,9 @@ def transicionar_status(
     _aplicar_efeitos_custodia_equipamento(order)
 
     active_visit = None
+    if target == Status.EXECUCAO:
+        from .field_travel import vincular_destino
+        vincular_destino(user, order, iniciar_atendimento=True)
     if target in (Status.DESLOCAMENTO, Status.EXECUCAO, Status.EM_BANCADA):
         visit_type = 'DESLOCAMENTO' if target == Status.DESLOCAMENTO else ('BANCADA' if target == Status.EM_BANCADA else 'CAMPO')
         active_visit = _obter_ou_criar_atendimento_ativo(order, user, tipo_visita=visit_type, observacoes=obs_clean)
@@ -556,6 +559,10 @@ def iniciar_nova_visita(
     from .contract_workday import link_order
     if effective_role(user) == 'TECNICO':
         link_order(user, order)
+
+    if tipo_visita not in ('DESLOCAMENTO', 'BANCADA'):
+        from .field_travel import vincular_destino
+        vincular_destino(user, order, iniciar_atendimento=True)
 
     # Encerra eventual visita aberta anterior como atividade concluída sem perder os dados.
     now = timezone.now()
